@@ -41,6 +41,7 @@ def sync_source(db: Session, source: JobSource, adapter=None) -> dict:
 
     created = updated = 0
     seen: set[int] = set()
+    changed: set[int] = set()
     for raw in raws:
         if not raw.title or not raw.url:
             continue
@@ -52,6 +53,8 @@ def sync_source(db: Session, source: JobSource, adapter=None) -> dict:
             db.flush()
             created += 1
         else:
+            if (o.description, o.title) != (data["description"], data["title"].strip()):
+                changed.add(o.id)
             for k in ("title", "description", "skills", "mode", "city", "country", "grad_years", "min_experience", "published_at"):
                 setattr(o, k, data[k])
             o.status = "open"
@@ -62,6 +65,9 @@ def sync_source(db: Session, source: JobSource, adapter=None) -> dict:
                                                           OpportunitySource.external_id == raw.external_id)):
             db.add(OpportunitySource(opportunity_id=o.id, source_id=source.id, url=raw.url, external_id=raw.external_id))
         seen.add(o.id)
+
+    from .embeddings import embed_opportunities
+    embed_opportunities(db, [o for o in db.scalars(select(Opportunity).where(Opportunity.id.in_(seen))) if o.embedding is None or o.id in changed])
 
     # listings that vanished from this source are closed, never recommended again
     closed = 0

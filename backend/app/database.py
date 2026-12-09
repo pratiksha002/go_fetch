@@ -18,3 +18,21 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def prepare_schema():
+    """create_all plus the pgvector extension, the embedding column and an HNSW index.
+    Use Alembic migrations for real deployments."""
+    from sqlalchemy import inspect, text
+    with engine.begin() as c:
+        if engine.dialect.name == "postgresql":
+            c.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    Base.metadata.create_all(engine)
+    cols = {x["name"] for x in inspect(engine).get_columns("opportunities")}
+    with engine.begin() as c:
+        if "embedding" not in cols:
+            kind = f"vector({settings.embedding_dim})" if engine.dialect.name == "postgresql" else "JSON"
+            c.execute(text(f"ALTER TABLE opportunities ADD COLUMN embedding {kind}"))
+        if engine.dialect.name == "postgresql":
+            c.execute(text("CREATE INDEX IF NOT EXISTS opportunities_embedding_hnsw "
+                           "ON opportunities USING hnsw (embedding vector_cosine_ops)"))

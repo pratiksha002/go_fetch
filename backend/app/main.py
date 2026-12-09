@@ -6,12 +6,25 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api import admin, auth, opportunities, profiles
-from .database import Base, engine
+from .database import prepare_schema
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-Base.metadata.create_all(engine)   # use Alembic migrations in production (see DEPLOYMENT.md)
+prepare_schema()
 
-app = FastAPI(title="Go Fetch API", version="0.2.0")
+from contextlib import asynccontextmanager
+
+from .config import settings
+
+
+@asynccontextmanager
+async def lifespan(_):
+    if settings.auto_sync:
+        from .services import autosync
+        autosync.start()
+    yield
+
+
+app = FastAPI(title="Go Fetch API", version="0.3.0", lifespan=lifespan)
 for r in (auth.router, profiles.router, opportunities.router, admin.router):
     app.include_router(r)
 

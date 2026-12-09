@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from matching_engine import rank_opportunities
@@ -12,6 +12,7 @@ from ..database import get_db
 from ..models import Application, Opportunity, SavedJob, User, UserFeedback, UserPreference, UserProfile
 from ..security import current_user
 from ..services.email import send_daily_digest
+from ..services.embeddings import get_embedder, nearest_ids
 from ..services.normalize import opp_dict
 
 router = APIRouter(prefix="/api", tags=["opportunities"])
@@ -40,15 +41,16 @@ def _base_query(db, user):
 
 
 def _decorate(rows, profile, prefs, saved):
-    dicts = [opp_dict(o) for o in rows]
-    for d, m in zip(dicts, rank_opportunities(profile, prefs, dicts)):
+    dicts = [opp_dict(o, with_vec=True) for o in rows]
+    for d, m in zip(dicts, rank_opportunities(profile, prefs, dicts, get_embedder())):
         d["match"], d["saved"] = m, d["id"] in saved
+        d.pop("embedding", None)          # never send vectors to the browser
     return dicts
 
 
 @router.get("/opportunities")
 def list_opportunities(q: str = "", types: list[str] = Query([]), modes: list[str] = Query([]),
-                       skills: list[str] = Query([]), min_pay: int = 0,
+                       skills: list[str] = Query([]), countries: list[str] = Query([]), min_pay: int = 0,
                        sort: str = "match", page: int = 1, page_size: int = Query(12, le=50),
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
     stmt = _base_query(db, user)
@@ -56,6 +58,8 @@ def list_opportunities(q: str = "", types: list[str] = Query([]), modes: list[st
         stmt = stmt.where(Opportunity.type.in_(types))
     if modes:
         stmt = stmt.where(Opportunity.mode.in_(modes))
+    if countries:
+        stmt = stmt.where(Opportunity.country.in_(countries))
     if min_pay:
         stmt = stmt.where(Opportunity.pay_monthly >= min_pay)   # unknown pay is excluded when a minimum is set
     if q:
@@ -74,6 +78,12 @@ def list_opportunities(q: str = "", types: list[str] = Query([]), modes: list[st
     return {"items": items[start:start + page_size], "total": total, "page": page}
 
 
+@router.get("/opportunities/facets")
+def facets(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.execute(select(Opportunity.country, func.count()).where(Opportunity.status == "open").group_by(Opportunity.country)).all()
+    return {"countries": [c for c, _ in sorted(rows, key=lambda r: -r[1]) if c]}
+
+
 @router.get("/opportunities/{oid}")
 def get_opportunity(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     o = db.get(Opportunity, oid)
@@ -88,7 +98,12 @@ def get_opportunity(oid: int, user: User = Depends(current_user), db: Session = 
 def recommendations(limit: int = Query(20, le=50), user: User = Depends(current_user), db: Session = Depends(get_db)):
     profile, prefs = _ctx(db, user)
     saved = set(db.scalars(select(SavedJob.opportunity_id).where(SavedJob.user_id == user.id)))
-    items = [d for d in _decorate(db.scalars(_base_query(db, user)).all(), profile, prefs, saved)
+    stmt, e = _base_query(db, user), get_embedder()
+    if e and profile.get("skills"):      # pgvector narrows candidates before the full ranking
+        ptxt = " ".join(s["name"] for s in profile["skills"]) + " " + " ".join(prefs.get("roles") or [])
+        ids = nearest_ids(db, e.encode([ptxt])[0], 300)
+        stmt = stmt.where(Opportunity.id.in_(ids))
+    items = [d for d in _decorate(db.scalars(stmt).all(), profile, prefs, saved)
              if d["match"]["eligibility"]["status"] != "not_eligible"]
     items.sort(key=lambda d: -d["match"]["score"])
     return {"items": items[:limit], "profile_complete": bool(profile.get("skills"))}

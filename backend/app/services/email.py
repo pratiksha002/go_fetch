@@ -9,6 +9,7 @@ from matching_engine import rank_opportunities
 
 from ..config import settings
 from ..models import EmailLog, Opportunity, User, UserPreference, UserProfile
+from .embeddings import get_embedder
 from .normalize import opp_dict
 
 log = logging.getLogger("gofetch.email")
@@ -33,7 +34,7 @@ def build_digest(db: Session, user: User, limit: int = 8):
         EmailLog.user_id == user.id, EmailLog.kind == "daily", EmailLog.status == "sent"))}
     opps = [o for o in db.scalars(select(Opportunity).where(Opportunity.status == "open")) if o.id not in sent
             and (settings.show_sample_data or not o.is_sample)]
-    ranked = sorted(zip(opps, rank_opportunities(p, pr, [opp_dict(o) for o in opps])), key=lambda x: -x[1]["score"])
+    ranked = sorted(zip(opps, rank_opportunities(p, pr, [opp_dict(o, with_vec=True) for o in opps], get_embedder())), key=lambda x: -x[1]["score"])
     return [(o, m) for o, m in ranked if m["eligibility"]["status"] != "not_eligible"][:limit]
 
 

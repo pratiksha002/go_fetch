@@ -3,7 +3,22 @@ from datetime import datetime, timezone
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from sqlalchemy.types import JSON as _JSON, TypeDecorator
+
+from .config import settings
 from .database import Base
+
+
+class Vec(TypeDecorator):
+    """pgvector `vector(N)` on PostgreSQL, a JSON list on SQLite (same Python API)."""
+    impl = _JSON
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            from pgvector.sqlalchemy import Vector
+            return dialect.type_descriptor(Vector(settings.embedding_dim))
+        return dialect.type_descriptor(_JSON(none_as_null=True))
 
 
 def now():
@@ -88,6 +103,7 @@ class Opportunity(Base):
     source_name: Mapped[str] = mapped_column(String(120), default="")
     status: Mapped[str] = mapped_column(String(12), default="open", index=True)  # open | closed
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
+    embedding: Mapped[list | None] = mapped_column(Vec, nullable=True)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     last_verified: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

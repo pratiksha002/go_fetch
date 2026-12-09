@@ -5,6 +5,8 @@ _d = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{_d}/test.db"
 os.environ["UPLOAD_DIR"] = f"{_d}/uploads"
 os.environ["ADMIN_EMAILS"] = "admin@example.com"
+os.environ["AUTO_SYNC"] = "false"
+os.environ["EMBEDDINGS_ENABLED"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient

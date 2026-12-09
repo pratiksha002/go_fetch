@@ -3,7 +3,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const SKILLS = ["React", "Python", "JavaScript", "Node.js", "Machine Learning", "Java", "SQL", "TypeScript", "AWS", "MongoDB"];
 const ST = { token: localStorage.getItem("gf_token"), user: null, items: [], total: 0, page: 1, loading: false,
-  f: { q: "", types: [], modes: [], skills: [], min_pay: 0, sort: "match" } };
+  countries: [], f: { q: "", types: [], modes: [], countries: [], skills: [], min_pay: 0, sort: "match" } };
 
 async function api(path, opt = {}) {
   const h = { ...(opt.body && !(opt.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
@@ -61,6 +61,7 @@ function authPage(mode) {
 const sidebar = () => `<aside id="side"><div class="fh"><h2>Filters</h2><button class="link" id="clr">Clear</button></div>
  <div class="grp"><h4>Type</h4>${["Internship", "Hackathon", "Job"].map(t => `<label><input type="checkbox" data-f="types" value="${t}" ${ST.f.types.includes(t) ? "checked" : ""}>${t}s</label>`).join("")}</div>
  <div class="grp"><h4>Location</h4>${["Remote", "On-site", "Hybrid"].map(t => `<label><input type="checkbox" data-f="modes" value="${t}" ${ST.f.modes.includes(t) ? "checked" : ""}>${t}</label>`).join("")}</div>
+ ${ST.countries.length ? `<div class="grp"><h4>Country</h4>${ST.countries.slice(0, 8).map(t => `<label><input type="checkbox" data-f="countries" value="${t}" ${ST.f.countries.includes(t) ? "checked" : ""}>${t}</label>`).join("")}</div>` : ""}
  <div class="grp"><h4>Minimum stipend: <span id="rv"></span></h4><input type="range" id="rng" min="0" max="100000" step="5000" value="${ST.f.min_pay}"><div class="ends"><span>₹0</span><span>₹100K+</span></div></div>
  <div class="grp"><h4>Skills</h4><div class="chips">${SKILLS.map(s => `<button class="chip" data-skill="${s}" aria-pressed="${ST.f.skills.includes(s)}">${s}</button>`).join("")}</div></div>
  <button class="btn fbtn pri" id="done" style="width:100%;margin-top:10px">Show results</button></aside>`;
@@ -83,7 +84,7 @@ async function loadList(reset = true) {
   if (reset) { ST.page = 1; ST.items = []; }
   ST.loading = true; paintList();
   const f = ST.f, p = new URLSearchParams({ q: f.q, sort: f.sort, min_pay: f.min_pay, page: ST.page, page_size: 12 });
-  ["types", "modes", "skills"].forEach(k => f[k].forEach(v => p.append(k, v)));
+  ["types", "modes", "countries", "skills"].forEach(k => f[k].forEach(v => p.append(k, v)));
   try { const d = await api("/opportunities?" + p); ST.items = ST.items.concat(d.items); ST.total = d.total; ST.err = null; }
   catch (x) { ST.err = x.message; }
   ST.loading = false; paintList();
@@ -97,6 +98,7 @@ function paintList() {
     : ST.loading ? "" : `<div class="empty"><b>No opportunities match these filters.</b><br>Clear a filter, or add sources in the admin API so Go Fetch can discover more.</div>`;
 }
 async function discover() {
+  try { ST.countries = (await api("/opportunities/facets")).countries; } catch (_) { ST.countries = []; }
   shell(`<div id="banner"></div><div class="search"><span>🔍</span><input id="q" placeholder="Search opportunities, companies, skills..." value="${esc(ST.f.q)}" aria-label="Search"></div>
   <div class="bar"><span id="count"></span><span><button class="btn fbtn" id="openf">Filters</button>
   <select id="sort" aria-label="Sort">${[["match", "Best match"], ["new", "Recently added"], ["deadline", "Deadline approaching"], ["pay", "Highest stipend"]].map(([v, t]) => `<option value="${v}" ${ST.f.sort === v ? "selected" : ""}>${t}</option>`).join("")}</select></span></div>
@@ -106,7 +108,7 @@ async function discover() {
   $("#sort").onchange = e => { ST.f.sort = e.target.value; loadList(); };
   $("#rng").oninput = debounce(e => { ST.f.min_pay = +e.target.value; loadList(); }, 250);
   $("#rng").addEventListener("input", e => $("#rv").textContent = +e.target.value ? `₹${e.target.value / 1000}K+` : "Any");
-  $("#clr").onclick = () => { ST.f = { q: "", types: [], modes: [], skills: [], min_pay: 0, sort: ST.f.sort }; discover(); };
+  $("#clr").onclick = () => { ST.f = { q: "", types: [], modes: [], countries: [], skills: [], min_pay: 0, sort: ST.f.sort }; discover(); };
   $("#openf").onclick = () => $("#side").classList.add("open"); $("#done").onclick = () => $("#side").classList.remove("open");
   document.querySelectorAll("[data-f]").forEach(c => c.onchange = () => { const a = ST.f[c.dataset.f]; c.checked ? a.push(c.value) : a.splice(a.indexOf(c.value), 1); loadList(); });
   document.querySelectorAll("[data-skill]").forEach(c => c.onclick = () => { const a = ST.f.skills, s = c.dataset.skill; a.includes(s) ? a.splice(a.indexOf(s), 1) : a.push(s); c.setAttribute("aria-pressed", a.includes(s)); loadList(); });
@@ -202,24 +204,31 @@ async function profilePage() {
 }
 
 /* ---------- settings ---------- */
+const opts = (key, list, sel) => `<div class="opts">${list.map(v => `<label class="opt"><input type="checkbox" data-pk="${key}" value="${v}" ${(sel || []).includes(v) ? "checked" : ""}>${v}</label>`).join("")}</div>`;
 async function settingsPage() {
   shell(`<h1>Settings</h1><p>Tell us what to look for and when to email you.</p><div id="sp">Loading...</div>`);
   let pr; try { pr = (await api("/preferences")).preferences; } catch (x) { if ($("#sp")) $("#sp").textContent = x.message; return; }
   if (!$("#sp")) return;
-  const n = pr.notifications || { daily: true, paused: false, hour: 8 }, has = (k, v) => (pr[k] || []).includes(v) ? "checked" : "";
-  $("#sp").innerHTML = `<div class="panel"><h2>What you want</h2><div class="f">
-  <div><b>Opportunity types</b>${["Internship", "Hackathon", "Job"].map(v => `<label style="display:flex;gap:8px;margin:6px 0;font-weight:400"><input type="checkbox" data-pk="types" value="${v}" ${has("types", v)}>${v}</label>`).join("")}</div>
-  <div><b>Work style</b>${["Remote", "Hybrid", "On-site"].map(v => `<label style="display:flex;gap:8px;margin:6px 0;font-weight:400"><input type="checkbox" data-pk="modes" value="${v}" ${has("modes", v)}>${v}</label>`).join("")}</div>
-  <label>Minimum stipend per month (₹)<input id="ms" type="number" step="1000" value="${esc(pr.min_stipend)}"></label>
-  <label>Roles you want, comma separated<input id="roles" value="${esc((pr.roles || []).join(", "))}"></label></div></div>
-  <div class="panel"><h2>Email</h2><div class="f"><label style="display:flex;gap:8px;font-weight:400"><input type="checkbox" id="daily" ${n.daily !== false ? "checked" : ""}>Send me a daily digest</label>
-  <label style="display:flex;gap:8px;font-weight:400"><input type="checkbox" id="paused" ${n.paused ? "checked" : ""}>Pause all emails</label>
-  <label>Preferred hour (0 to 23)<input id="hour" type="number" min="0" max="23" value="${esc(n.hour ?? 8)}"></label></div>
-  <div class="acts"><button class="btn" id="dig">Send a digest now</button></div></div>
-  <div class="acts"><button class="btn pri" id="sv" style="padding:10px 20px">Save settings</button><button class="btn" id="del" style="color:var(--red);border-color:var(--red)">Delete my account</button></div>`;
+  const n = { daily: true, paused: false, hour: 8, ...(pr.notifications || {}) };
+  let countries = []; try { countries = (await api("/opportunities/facets")).countries.slice(0, 8); } catch (_) {}
+  $("#sp").innerHTML = `<div class="panel"><h2>What you're looking for</h2>
+  <div class="sg"><b>Opportunity types</b>${opts("types", ["Internship", "Hackathon", "Job"], pr.types)}</div>
+  <div class="sg"><b>Work style</b>${opts("modes", ["Remote", "Hybrid", "On-site"], pr.modes)}</div>
+  ${countries.length ? `<div class="sg"><b>Countries</b><small>Roles outside these countries rank lower.</small>${opts("countries", countries, pr.countries)}</div>` : ""}
+  <div class="two"><label>Minimum stipend per month (₹)<input id="ms" type="number" min="0" step="1000" placeholder="No minimum" value="${esc(pr.min_stipend || "")}"></label>
+  <label>Roles you want<input id="roles" placeholder="e.g. Data Analyst, ML Engineer" value="${esc((pr.roles || []).join(", "))}"></label></div></div>
+  <div class="panel"><h2>Email</h2>
+  <label class="sw"><span><b>Daily digest</b><small>Your best new matches, once a day.</small></span><input type="checkbox" id="daily" ${n.daily !== false ? "checked" : ""}></label>
+  <label class="sw"><span><b>Pause all emails</b><small>Turn off every email until you switch this back.</small></span><input type="checkbox" id="paused" ${n.paused ? "checked" : ""}></label>
+  <div class="two"><label>Send at<select id="hour">${[...Array(24).keys()].map(h => `<option value="${h}" ${h == n.hour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select></label>
+  <div style="align-self:end"><button class="btn" id="dig" style="padding:10px 16px">Send a digest now</button></div></div></div>
+  <div class="panel danger"><h2>Delete account</h2><p style="color:var(--muted);margin:0 0 12px">Permanently removes your account, resume and saved data.</p><button class="btn" id="del" style="color:var(--red);border-color:var(--red)">Delete my account</button></div>
+  <div class="savebar"><span id="dirty" style="margin-right:auto;color:var(--muted)">Changes are saved when you press Save.</span><button class="btn pri" id="sv" style="padding:10px 24px">Save settings</button></div>`;
+  $("#sp").oninput = $("#sp").onchange = () => { $("#dirty").textContent = "You have unsaved changes."; };
   $("#sv").onclick = async () => { const pk = k => [...document.querySelectorAll(`[data-pk=${k}]:checked`)].map(c => c.value);
-    try { await api("/preferences", { method: "PUT", body: { data: { types: pk("types"), modes: pk("modes"), min_stipend: +$("#ms").value || 0, roles: $("#roles").value.split(",").map(s => s.trim()).filter(Boolean) } } });
-      await api("/notifications/preferences", { method: "PUT", body: { daily: $("#daily").checked, paused: $("#paused").checked, hour: +$("#hour").value } }); toast("Settings saved"); } catch (x) { toast(x.message); } };
+    try { await api("/preferences", { method: "PUT", body: { data: { types: pk("types"), modes: pk("modes"), countries: pk("countries"), min_stipend: +$("#ms").value || 0, roles: $("#roles").value.split(",").map(s => s.trim()).filter(Boolean) } } });
+      await api("/notifications/preferences", { method: "PUT", body: { daily: $("#daily").checked, paused: $("#paused").checked, hour: +$("#hour").value } });
+      $("#dirty").textContent = "Saved."; toast("Settings saved"); } catch (x) { toast(x.message); } };
   $("#dig").onclick = async () => { try { const r = await api("/notifications/send-digest", { method: "POST" }); toast(r.sent ? `Digest sent with ${r.sent} opportunities` : r.skipped || r.error || "Nothing to send"); } catch (x) { toast(x.message); } };
   $("#del").onclick = async () => { if (confirm("This permanently deletes your account, resume and saved data. Continue?")) { await api("/me", { method: "DELETE" }); logout(); } };
 }

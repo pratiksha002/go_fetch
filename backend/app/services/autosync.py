@@ -1,0 +1,51 @@
+"""Registers the built-in source list and keeps every source fresh in the background."""
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+
+from sqlalchemy import delete, select
+
+from ..config import settings
+from ..database import SessionLocal
+from ..models import JobSource, Opportunity
+from .embeddings import backfill
+from .sync import sync_due
+
+log = logging.getLogger("gofetch.autosync")
+SEED = Path(__file__).resolve().parents[2] / "sources_seed.json"
+
+
+def register_seed_sources() -> int:
+    n = 0
+    with SessionLocal() as db:
+        db.execute(delete(Opportunity).where(Opportunity.is_sample.is_(True)) if not settings.show_sample_data else select(1))
+        for s in json.loads(SEED.read_text()):
+            if not db.scalar(select(JobSource).where(JobSource.ats == s["ats"], JobSource.ats_id == s["ats_id"])):
+                db.add(JobSource(company=s["company"], ats=s["ats"], ats_id=s["ats_id"], career_url=s.get("career_url")))
+                n += 1
+        db.commit()
+    return n
+
+
+def run_cycle():
+    with SessionLocal() as db:
+        results = sync_due(db)
+        embedded = backfill(db)
+    ok = sum(1 for r in results if r.get("ok"))
+    log.info("sync cycle: %d sources ok, %d failed, %d listings embedded", ok, len(results) - ok, embedded)
+
+
+def _loop():
+    while True:
+        try:
+            run_cycle()
+        except Exception:
+            log.exception("sync cycle crashed")
+        time.sleep(settings.sync_interval_minutes * 60)
+
+
+def start():
+    log.info("registered %d new sources", register_seed_sources())
+    threading.Thread(target=_loop, daemon=True, name="autosync").start()

@@ -14,7 +14,12 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     email_from: str = "Go Fetch <digest@example.com>"
     app_url: str = "http://localhost:8000"
-    show_sample_data: bool = True         # dev only: include records flagged is_sample
+    show_sample_data: bool = False        # dev only: include records flagged is_sample
+    auto_sync: bool = True                # background fetch of all registered sources
+    sync_interval_minutes: int = 180
+    embeddings_enabled: bool = True
+    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_dim: int = 384
 
 
 settings = Settings()

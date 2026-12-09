@@ -1,30 +1,23 @@
 # Go Fetch
 
-AI-powered opportunity discovery: central source registry, ATS adapters, eligibility + semantic matching, dashboard, email digests.
+Finds internships and jobs automatically from company career boards (Greenhouse, Lever, Ashby), ranks them for each user, and emails a daily digest.
 
-## Run locally (SQLite, no Docker)
+## Run
 ```bash
 cd backend
 pip install -r requirements.txt
-python seed_sample.py            # optional: loads clearly flagged SAMPLE records
-ADMIN_EMAILS=you@example.com uvicorn app.main:app --reload
+ADMIN_EMAILS=you@example.com uvicorn app.main:app
 # open http://localhost:8000
 ```
-Register, upload a resume on **Profile**, then browse **Discover**.
+That is all. On startup the app registers the sources in `backend/sources_seed.json`, fetches them in the background, and repeats every `SYNC_INTERVAL_MINUTES` (default 180). New listings are embedded with Sentence Transformers (`all-MiniLM-L6-v2`, downloaded on first run). If the model cannot load, ranking falls back to TF-IDF.
 
-## Add real sources (admin account only)
-```bash
-curl -X POST localhost:8000/api/admin/sources -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"company":"Example Co","ats":"greenhouse","ats_id":"<board-token>"}'
-curl -X POST localhost:8000/api/admin/sources/1/sync -H "Authorization: Bearer $TOKEN"
-```
-`ats` is `greenhouse`, `lever` or `ashby`. `python -m app.workers.discovery_worker` syncs due sources and sends digests hourly.
+Register, upload your resume on **Profile**, then browse **Discover**. The first fetch takes a few minutes; refresh to see listings.
+
+## Sources
+Edit `backend/sources_seed.json` to add companies (`ats`: greenhouse | lever | ashby, `ats_id`: the slug in the company's careers URL). A slug that doesn't exist is marked "failing" and skipped; nothing else breaks. Admins can also use `/api/admin/sources`.
+
+## PostgreSQL + pgvector (recommended for production)
+`docker compose -f infrastructure/docker-compose.yml up` then set `DATABASE_URL=postgresql+psycopg://gofetch:gofetch@localhost:5432/gofetch`. The app creates the `vector` extension, a `vector(384)` column and an HNSW cosine index itself. SQLite stores vectors as JSON and computes similarity in Python.
 
 ## Tests
 `cd backend && python -m pytest -q`
-
-## Production notes
-Set `SECRET_KEY`, `AUTO_VERIFY_EMAIL=false`, `SHOW_SAMPLE_DATA=false`, `RESEND_API_KEY`; use PostgreSQL (`infrastructure/docker-compose.yml`).
-
-## Status
-See `documentation/DEVELOPMENT_ROADMAP.md`.

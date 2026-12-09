@@ -10,6 +10,8 @@ class AshbyAdapter(SourceAdapter):
         data = self._fetch(f"https://api.ashbyhq.com/posting-api/job-board/{self.ats_id}")
         out = []
         for j in data.get("jobs", []):
+            if j.get("isListed") is False:
+                continue
             pub = j.get("publishedAt")
             try:
                 pub = datetime.fromisoformat(pub.replace("Z", "+00:00")) if pub else None
