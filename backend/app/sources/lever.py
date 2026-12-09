@@ -1,0 +1,19 @@
+from datetime import datetime, timezone
+
+from .base import RawJob, SourceAdapter
+
+
+class LeverAdapter(SourceAdapter):
+    name = "lever"
+
+    def collect(self):
+        data = self._fetch(f"https://api.lever.co/v0/postings/{self.ats_id}?mode=json")
+        out = []
+        for j in data:
+            cat = j.get("categories") or {}
+            ts = j.get("createdAt")
+            out.append(RawJob(external_id=str(j["id"]), title=j.get("text", ""), company=self.company,
+                              url=j.get("hostedUrl") or j.get("applyUrl", ""), location=cat.get("location") or "",
+                              description=j.get("descriptionPlain", ""), employment_type=cat.get("commitment") or "",
+                              published_at=datetime.fromtimestamp(ts / 1000, timezone.utc) if ts else None))
+        return out

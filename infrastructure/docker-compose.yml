@@ -1,0 +1,22 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment: { POSTGRES_USER: gofetch, POSTGRES_PASSWORD: gofetch, POSTGRES_DB: gofetch }
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+  api:
+    build: { context: .., dockerfile: backend/Dockerfile }
+    env_file: ../.env
+    environment: { DATABASE_URL: "postgresql+psycopg://gofetch:gofetch@db:5432/gofetch" }
+    ports: ["8000:8000"]
+    depends_on: [db]
+  worker:
+    build: { context: .., dockerfile: backend/Dockerfile }
+    command: python -m app.workers.discovery_worker
+    env_file: ../.env
+    environment: { DATABASE_URL: "postgresql+psycopg://gofetch:gofetch@db:5432/gofetch" }
+    depends_on: [db]
+volumes: { pgdata: {} }
