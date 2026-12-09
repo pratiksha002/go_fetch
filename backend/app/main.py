@@ -32,7 +32,10 @@ for r in (auth.router, profiles.router, opportunities.router, admin.router):
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):
     logging.getLogger("gofetch").exception("unhandled error on %s", request.url.path)
-    return JSONResponse({"detail": "Something went wrong on our side. Try again in a moment."}, status_code=500)
+    detail = f"Something went wrong on our side ({type(exc).__name__}). Try again in a moment."
+    if settings.secret_key.startswith("dev"):          # local development only; never exposed with a real SECRET_KEY
+        detail = f"{type(exc).__name__}: {str(exc)[:200]}"
+    return JSONResponse({"detail": detail}, status_code=500)
 
 
 @app.get("/favicon.ico", include_in_schema=False)

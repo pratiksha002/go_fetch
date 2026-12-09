@@ -66,6 +66,8 @@ def sync_source(db: Session, source: JobSource, adapter=None) -> dict:
                                                           OpportunitySource.external_id == raw.external_id)):
             db.add(OpportunitySource(opportunity_id=o.id, source_id=source.id, url=raw.url, external_id=raw.external_id))
         seen.add(o.id)
+        if len(seen) % 100 == 0:
+            db.commit()          # keep write locks short on big boards
 
     db.commit()          # release the write lock before the slow embedding step
     from .embeddings import embed_opportunities

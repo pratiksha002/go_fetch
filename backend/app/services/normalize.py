@@ -26,6 +26,8 @@ def canonical_url(url: str) -> str:
 
 
 def titles_similar(a: str, b: str) -> bool:
+    if abs(len(a) - len(b)) > 6:
+        return False
     return SequenceMatcher(None, norm_title(a), norm_title(b)).ratio() >= 0.93
 
 

@@ -75,10 +75,13 @@ async def upload(kind: str = Form("resume"), file: UploadFile = File(...),
     magic_ok = content[:4] == b"%PDF" if ext == ".pdf" else content[:2] == b"PK"
     if not magic_ok:
         raise HTTPException(422, "This file's contents do not match its extension.")
-    folder = Path(settings.upload_dir) / str(user.id)
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = (Path(settings.upload_dir) / str(user.id)).resolve()
     path = folder / f"{uuid.uuid4().hex}{ext}"       # random name; never served as a static file
-    path.write_bytes(content)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    except OSError as exc:
+        raise HTTPException(500, f"The server could not save the file to {folder}: {exc.strerror or exc}")
     doc = Document(user_id=user.id, kind=kind, filename=os.path.basename(file.filename), path=str(path))
     db.add(doc)
     db.commit()
