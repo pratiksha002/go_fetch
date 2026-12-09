@@ -13,10 +13,12 @@ from fastapi.testclient import TestClient
 
 from app.database import Base, engine
 from app.main import app
+from app.security import _hits
 
 
 @pytest.fixture()
 def client():
+    _hits.clear()
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     return TestClient(app)

@@ -11,13 +11,12 @@ from .normalize import canonical_url, norm_company, normalize, titles_similar
 log = logging.getLogger("gofetch.sync")
 
 
-def _find_existing(db: Session, data: dict):
-    o = db.scalar(select(Opportunity).where(Opportunity.canonical_key == data["canonical_key"]))
-    if o:
-        return o
+def _find_existing(db: Session, data: dict, same: list):
+    for c in same:
+        if c.canonical_key == data["canonical_key"]:
+            return c
     cu = canonical_url(data["apply_url"])
     # fall back to URL match, then fuzzy title match inside the same company
-    same = db.scalars(select(Opportunity).where(Opportunity.company == data["company"])).all()
     for c in same:
         if cu and canonical_url(c.apply_url) == cu:
             return c
@@ -40,17 +39,19 @@ def sync_source(db: Session, source: JobSource, adapter=None) -> dict:
         return {"ok": False, "error": source.last_error}
 
     created = updated = 0
+    same = list(db.scalars(select(Opportunity).where(Opportunity.company == source.company)))   # loaded once per source
     seen: set[int] = set()
     changed: set[int] = set()
     for raw in raws:
         if not raw.title or not raw.url:
             continue
         data = normalize(raw, source.ats)
-        o = _find_existing(db, data)
+        o = _find_existing(db, data, same)
         if o is None:
             o = Opportunity(**data, source_name=source.company, first_seen=now)
             db.add(o)
             db.flush()
+            same.append(o)
             created += 1
         else:
             if (o.description, o.title) != (data["description"], data["title"].strip()):
@@ -66,6 +67,7 @@ def sync_source(db: Session, source: JobSource, adapter=None) -> dict:
             db.add(OpportunitySource(opportunity_id=o.id, source_id=source.id, url=raw.url, external_id=raw.external_id))
         seen.add(o.id)
 
+    db.commit()          # release the write lock before the slow embedding step
     from .embeddings import embed_opportunities
     embed_opportunities(db, [o for o in db.scalars(select(Opportunity).where(Opportunity.id.in_(seen))) if o.embedding is None or o.id in changed])
 

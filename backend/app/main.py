@@ -35,6 +35,12 @@ async def unhandled(request: Request, exc: Exception):
     return JSONResponse({"detail": "Something went wrong on our side. Try again in a moment."}, status_code=500)
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    from fastapi import Response
+    return Response(status_code=204)
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
