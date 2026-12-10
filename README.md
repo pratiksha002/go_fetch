@@ -14,7 +14,12 @@ That is all. On startup the app registers the sources in `backend/sources_seed.j
 Register, upload your resume on **Profile**, then browse **Discover**. The first fetch takes a few minutes; refresh to see listings.
 
 ## Sources
-Edit `backend/sources_seed.json` to add companies (`ats`: greenhouse | lever | ashby, `ats_id`: the slug in the company's careers URL). A slug that doesn't exist is marked "failing" and skipped; nothing else breaks. Admins can also use `/api/admin/sources`.
+Providers (see `GET /api/admin/providers`): `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `teamtailor`, `breezy`, and the experimental `workday`.
+`ats_id` is the board slug from the company's careers URL (Workday: `tenant|shard|site`). Add sources in `backend/sources_seed.json` or via the admin API:
+`POST /api/admin/sources`, `PATCH /api/admin/sources/{id}` (enable/disable, frequency), `POST /api/admin/sources/{id}/retry`, `GET /api/admin/runs` (per-run counts and errors).
+A slug that doesn't exist is marked "failing" and retried with exponential backoff (up to 24h); one failing source never blocks the others, and a failed fetch never closes existing listings.
+
+Scheduling uses a database lease per source, so the API's `AUTO_SYNC` thread and `python -m app.workers.discovery_worker` can't sync the same source twice. When you deploy a worker, set `AUTO_SYNC=false` on the API (docker-compose does).
 
 ## PostgreSQL + pgvector (recommended for production)
 `docker compose -f infrastructure/docker-compose.yml up` then set `DATABASE_URL=postgresql+psycopg://gofetch:gofetch@localhost:5432/gofetch`. The app creates the `vector` extension, a `vector(384)` column and an HNSW cosine index itself. SQLite stores vectors as JSON and computes similarity in Python.

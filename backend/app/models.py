@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from sqlalchemy.types import JSON as _JSON, TypeDecorator
@@ -76,6 +76,12 @@ class JobSource(Base):
     next_sync: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     health: Mapped[str] = mapped_column(String(20), default="new")   # new | ok | failing
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_type: Mapped[str] = mapped_column(String(20), default="board", server_default="board")   # board | query | api
+    provider: Mapped[str | None] = mapped_column(String(40), nullable=True)                         # defaults to `ats`
+    config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # scheduler lease
     __table_args__ = (UniqueConstraint("ats", "ats_id"),)
 
 
@@ -117,6 +123,10 @@ class OpportunitySource(Base):
     source_id: Mapped[int | None] = mapped_column(ForeignKey("job_sources.id"), nullable=True)
     url: Mapped[str | None] = mapped_column(String(800), nullable=True)
     external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True, server_default=text("1.0"))   # 1.0 exact match; lower = fuzzy duplicate
     __table_args__ = (UniqueConstraint("opportunity_id", "source_id", "external_id"),)
 
 
@@ -161,3 +171,18 @@ class EmailLog(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     __table_args__ = (UniqueConstraint("user_id", "opportunity_id", "kind"),)
+
+
+class SyncRun(Base):
+    """One row per synchronization attempt of one source: the data behind the monitoring dashboard."""
+    __tablename__ = "sync_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("job_sources.id", ondelete="CASCADE"), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="running")      # running | ok | failed
+    fetched: Mapped[int] = mapped_column(Integer, default=0)
+    created: Mapped[int] = mapped_column(Integer, default=0)
+    updated: Mapped[int] = mapped_column(Integer, default=0)
+    closed: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)

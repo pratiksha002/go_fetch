@@ -113,5 +113,20 @@
   "ats": "ashby",
   "ats_id": "linear",
   "company": "Linear"
+ },
+ {
+  "ats": "workable",
+  "ats_id": "huggingface",
+  "company": "Hugging Face"
+ },
+ {
+  "ats": "recruitee",
+  "ats_id": "bunq",
+  "company": "bunq"
+ },
+ {
+  "ats": "teamtailor",
+  "ats_id": "polestar",
+  "company": "Polestar"
  }
 ]

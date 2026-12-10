@@ -38,11 +38,24 @@ def prepare_schema():
         if engine.dialect.name == "postgresql":
             c.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.create_all(engine)
-    cols = {x["name"] for x in inspect(engine).get_columns("opportunities")}
+    insp = inspect(engine)
     with engine.begin() as c:
-        if "embedding" not in cols:
-            kind = f"vector({settings.embedding_dim})" if engine.dialect.name == "postgresql" else "JSON"
-            c.execute(text(f"ALTER TABLE opportunities ADD COLUMN embedding {kind}"))
+        for table in Base.metadata.sorted_tables:      # add columns introduced after a database was first created
+            have = {x["name"] for x in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                if col.name == "embedding" and engine.dialect.name == "postgresql":
+                    kind = f"vector({settings.embedding_dim})"
+                else:
+                    kind = col.type.compile(dialect=engine.dialect)
+                default = ""
+                if col.server_default is not None:
+                    arg = col.server_default.arg
+                    sql = arg if isinstance(arg, str) else getattr(arg, "text", None) or str(arg.compile(dialect=engine.dialect))
+                    default = f" DEFAULT '{sql}'" if isinstance(arg, str) else f" DEFAULT {sql}"
+                c.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {kind}{default}'))
+    with engine.begin() as c:
         if engine.dialect.name == "postgresql":
             c.execute(text("CREATE INDEX IF NOT EXISTS opportunities_embedding_hnsw "
                            "ON opportunities USING hnsw (embedding vector_cosine_ops)"))

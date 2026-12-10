@@ -40,7 +40,7 @@ def test_sync_normalizes_dedupes_and_closes(client):
     with SessionLocal() as db:
         s = make_source(db)
         r = sync_source(db, s, Fake([raw(1), raw(2, "Backend Engineer", "Pune, India")]))
-        assert r == {"ok": True, "created": 2, "updated": 0, "closed": 0}
+        assert r == {"ok": True, "fetched": 2, "created": 2, "updated": 0, "closed": 0}
         # same listing re-published under a different id: matched by URL/title, not duplicated
         sync_source(db, s, Fake([raw(1), raw(2, "Backend Engineer", "Pune, India")]))
         assert db.query(Opportunity).count() == 2

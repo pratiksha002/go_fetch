@@ -10,7 +10,7 @@ services:
   api:
     build: { context: .., dockerfile: backend/Dockerfile }
     env_file: ../.env
-    environment: { DATABASE_URL: "postgresql+psycopg://gofetch:gofetch@db:5432/gofetch" }
+    environment: { DATABASE_URL: "postgresql+psycopg://gofetch:gofetch@db:5432/gofetch", AUTO_SYNC: "false" }   # the worker service syncs
     ports: ["8000:8000"]
     depends_on: [db]
   worker:

@@ -23,7 +23,7 @@ def register_seed_sources() -> int:
         db.execute(delete(Opportunity).where(Opportunity.is_sample.is_(True)) if not settings.show_sample_data else select(1))
         for s in json.loads(SEED.read_text()):
             if not db.scalar(select(JobSource).where(JobSource.ats == s["ats"], JobSource.ats_id == s["ats_id"])):
-                db.add(JobSource(company=s["company"], ats=s["ats"], ats_id=s["ats_id"], career_url=s.get("career_url")))
+                db.add(JobSource(company=s["company"], ats=s["ats"], provider=s["ats"], ats_id=s["ats_id"], career_url=s.get("career_url")))
                 n += 1
         db.commit()
     return n

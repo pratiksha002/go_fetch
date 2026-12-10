@@ -1,8 +1,13 @@
+import html
+import inspect
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 
-import httpx
+from ..services import http
+from ..services.http import SourceError, run_sync
 
 
 @dataclass
@@ -19,26 +24,61 @@ class RawJob:
     extra: dict = field(default_factory=dict)
 
 
-class SourceAdapter(ABC):
-    name = "base"
+def plain_text(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(s or ""))).strip()
 
-    def __init__(self, ats_id: str, company: str, fetch=None):
-        self.ats_id, self.company = ats_id, company
-        self._fetch = fetch or self._http_get
 
-    @staticmethod
-    def _http_get(url: str):
-        r = httpx.get(url, timeout=20, headers={"User-Agent": "GoFetchBot/0.1 (+contact: set-your-email)"})
-        r.raise_for_status()
-        return r.json()
+def parse_dt(s) -> datetime | None:
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            return parsedate_to_datetime(str(s))
+        except (TypeError, ValueError):
+            return None
+
+
+class BaseJobSource(ABC):
+    """Contract every provider implements. `ats_id` identifies the board (or the query config for aggregators)."""
+    provider = "base"
+    source_type = "board"          # board | query | api
+
+    def __init__(self, ats_id: str, company: str, fetch=None, config: dict | None = None):
+        self.ats_id, self.company, self.config = ats_id, company, config or {}
+        self._fetch = fetch        # optional override (sync or async) used by tests and custom transports
+
+    async def _get(self, url: str, text: bool = False, **kw):
+        if self._fetch:
+            r = self._fetch(url)
+            return await r if inspect.isawaitable(r) else r
+        return await (http.get_text(url, **kw) if text else http.get_json(url, **kw))
+
+    async def _post(self, url: str, body: dict, **kw):
+        if self._fetch:
+            r = self._fetch(url, json=body)
+            return await r if inspect.isawaitable(r) else r
+        return await http.post_json(url, body, **kw)
+
+    async def validate_source(self) -> tuple[bool, str]:
+        """Cheap check that the board exists and answers. Never raises."""
+        try:
+            jobs = await self.fetch_jobs()
+            return True, f"{len(jobs)} jobs"
+        except SourceError as exc:
+            return False, str(exc)
 
     @abstractmethod
-    def collect(self) -> list[RawJob]:
-        """Fetch and parse jobs from the source's public API."""
+    async def fetch_jobs(self, query: dict | None = None) -> list[RawJob]:
+        """Fetch every listing (following pagination). Raise SourceError on failure."""
 
-    def health_check(self) -> bool:
-        try:
-            self.collect()
-            return True
-        except Exception:
-            return False
+    def normalize_job(self, raw: RawJob) -> dict:
+        from ..services.normalize import normalize
+        return normalize(raw, self.provider)
+
+    def collect(self) -> list[RawJob]:      # legacy synchronous entry point
+        return run_sync(self.fetch_jobs())
+
+
+SourceAdapter = BaseJobSource               # backward-compatible name

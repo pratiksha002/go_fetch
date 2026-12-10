@@ -1,43 +1,85 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import JobSource
+from ..models import JobSource, SyncRun
 from ..security import admin_user
-from ..services.sync import sync_due, sync_source
-from ..sources import ADAPTERS
+from ..services.scheduler import run_source
+from ..services.sync import sync_due
+from ..sources import REGISTRY
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(admin_user)])
 
 
 class SourceIn(BaseModel):
     company: str
-    ats: str
+    ats: str                      # provider key, see GET /api/admin/providers
     ats_id: str
     website: str | None = None
     career_url: str | None = None
-    frequency_hours: int = 24
+    frequency_hours: int = Field(24, ge=1, le=24 * 14)
+    config: dict | None = None
+
+
+class SourcePatch(BaseModel):
+    enabled: bool | None = None
+    frequency_hours: int | None = Field(None, ge=1, le=24 * 14)
+    config: dict | None = None
+
+
+def _row(s: JobSource) -> dict:
+    return {"id": s.id, "company": s.company, "provider": s.provider or s.ats, "ats_id": s.ats_id, "enabled": s.enabled,
+            "health": s.health, "frequency_hours": s.frequency_hours, "last_success": s.last_success,
+            "next_sync": s.next_sync, "consecutive_failures": s.consecutive_failures, "last_error": s.last_error}
+
+
+@router.get("/providers")
+def providers():
+    return {"items": [{"provider": k, "source_type": v.source_type, "doc": (v.__doc__ or "").strip().split("\n")[0]}
+                      for k, v in sorted(REGISTRY.items())]}
 
 
 @router.get("/sources")
 def sources(db: Session = Depends(get_db)):
-    return {"items": [{"id": s.id, "company": s.company, "ats": s.ats, "ats_id": s.ats_id, "health": s.health,
-                       "last_success": s.last_success, "next_sync": s.next_sync, "last_error": s.last_error}
-                      for s in db.scalars(select(JobSource))]}
+    return {"items": [_row(s) for s in db.scalars(select(JobSource).order_by(JobSource.company))]}
 
 
 @router.post("/sources", status_code=201)
 def add_source(body: SourceIn, db: Session = Depends(get_db)):
-    if body.ats not in ADAPTERS:
-        raise HTTPException(422, f"ATS must be one of: {', '.join(ADAPTERS)}.")
+    if body.ats not in REGISTRY:
+        raise HTTPException(422, f"Provider must be one of: {', '.join(sorted(REGISTRY))}.")
     if db.scalar(select(JobSource).where(JobSource.ats == body.ats, JobSource.ats_id == body.ats_id)):
         raise HTTPException(409, "This source is already registered.")
-    s = JobSource(**body.model_dump())
+    s = JobSource(**body.model_dump(), provider=body.ats)
     db.add(s)
     db.commit()
     return {"id": s.id}
+
+
+@router.patch("/sources/{sid}")
+def patch_source(sid: int, body: SourcePatch, db: Session = Depends(get_db)):
+    s = db.get(JobSource, sid)
+    if not s:
+        raise HTTPException(404, "Source not found.")
+    for k, v in body.model_dump(exclude_none=True).items():
+        setattr(s, k, v)
+    db.commit()
+    return _row(s)
+
+
+@router.post("/sources/{sid}/retry")
+def retry_source(sid: int, db: Session = Depends(get_db)):
+    """Clears failure state and syncs now."""
+    s = db.get(JobSource, sid)
+    if not s:
+        raise HTTPException(404, "Source not found.")
+    s.consecutive_failures, s.next_sync, s.locked_until = 0, None, None
+    db.commit()
+    return run_source(db, s)
 
 
 @router.post("/sources/{sid}/sync")
@@ -45,9 +87,21 @@ def sync_one(sid: int, db: Session = Depends(get_db)):
     s = db.get(JobSource, sid)
     if not s:
         raise HTTPException(404, "Source not found.")
-    return sync_source(db, s)
+    if s.locked_until and s.locked_until.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc):
+        raise HTTPException(409, "This source is already syncing.")
+    return run_source(db, s)
 
 
 @router.post("/sync-due")
 def sync_all(db: Session = Depends(get_db)):
     return {"results": sync_due(db)}
+
+
+@router.get("/runs")
+def runs(source_id: int | None = None, limit: int = 50, db: Session = Depends(get_db)):
+    q = select(SyncRun).order_by(SyncRun.id.desc()).limit(min(limit, 200))
+    if source_id:
+        q = q.where(SyncRun.source_id == source_id)
+    return {"items": [{"id": r.id, "source_id": r.source_id, "status": r.status, "started_at": r.started_at,
+                       "finished_at": r.finished_at, "fetched": r.fetched, "created": r.created, "updated": r.updated,
+                       "closed": r.closed, "error": r.error} for r in db.scalars(q)]}

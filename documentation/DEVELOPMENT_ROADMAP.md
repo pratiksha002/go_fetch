@@ -9,3 +9,11 @@
 | 5 Dashboard | Done (needs browser QA) | Wired to real APIs. |
 | 6 Email | Partly done | Digest, idempotency, retry, Resend. Loop worker instead of Celery; per-user time zone scheduling not implemented. |
 | 7 Production readiness | Not started | Alembic migrations, Sentry, load tests, Celery/Redis. |
+
+## Multi-source upgrade
+| Milestone | Status | Notes |
+|---|---|---|
+| 1 Audit | Done | Reported in chat; conflicts found and fixed (duplicate sync paths). |
+| 2 Connector framework | Done | Async `BaseJobSource`, registry, HTTP retry/backoff/429, lease scheduler, `SyncRun`, provider provenance. |
+| 3 ATS connectors | Built, unverified live | Workable, Recruitee, Breezy, Teamtailor (RSS field names not fully documented, parsed tolerantly), Workday (experimental). Tested on mocked payloads only. iCIMS skipped (no public API). |
+| 4+ | Not started | TheirStack, Adzuna, Jooble, source discovery, n8n, admin dashboard UI, cost tracking. |

@@ -1,4 +1,6 @@
 import re
+
+import pycountry
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
@@ -9,7 +11,29 @@ COUNTRIES = {"india": "India", "united states": "United States", "usa": "United 
              "singapore": "Singapore"}
 
 
-ISO = {"IN": "India", "US": "United States", "GB": "United Kingdom", "CA": "Canada", "DE": "Germany", "SG": "Singapore"}
+
+
+def to_country(token: str) -> str | None:
+    """Country name from a location token. Short tokens (US, CA, IN...) are ambiguous with US states, so only the
+    explicit aliases above count for them; longer tokens are matched against the ISO 3166 country list."""
+    t = token.strip()
+    if not t:
+        return None
+    if t.lower() in COUNTRIES:
+        return COUNTRIES[t.lower()]
+    if len(t) <= 3:
+        return None
+    try:
+        c = pycountry.countries.lookup(t)
+    except LookupError:
+        return None
+    return getattr(c, "common_name", None) or c.name
+
+
+def iso_country(code: str) -> str | None:
+    c = pycountry.countries.get(alpha_2=(code or "").upper()) if len(code or "") == 2 else None
+    return (getattr(c, "common_name", None) or c.name) if c else None
+
 
 
 def norm_company(name: str) -> str:
@@ -44,9 +68,8 @@ def normalize(raw, ats: str) -> dict:
     else:
         mode = "On-site" if (loc or wp == "onsite") else None
     parts = [p.strip() for p in re.split(r"[,;/|]", re.sub(r"(?i)remote|hybrid|on-?site", "", loc)) if p.strip()]
-    country = next((COUNTRIES[p.lower()] for p in reversed(parts) if p.lower() in COUNTRIES), None) \
-        or ISO.get((raw.extra.get("country") or "").upper())
-    city = next((p for p in parts if p.lower() not in COUNTRIES), None)
+    country = next((c for p in reversed(parts) if (c := to_country(p))), None) or iso_country(raw.extra.get("country") or "")
+    city = next((p for p in parts if not to_country(p)), None)
     desc = raw.description or ""
     years = sorted({int(y) for y in re.findall(r"(?:class of|graduat\w+(?: in| by)?|batch of)\s*(20\d\d)", desc, re.I)})
     exp = re.findall(r"(\d+)\+?\s*(?:or more\s*)?years", desc, re.I)

@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     email_from: str = "Go Fetch <digest@example.com>"
     app_url: str = "http://localhost:8000"
     show_sample_data: bool = False        # dev only: include records flagged is_sample
+    user_agent: str = "GoFetchBot/0.3 (+https://example.com/bot; contact: set-USER_AGENT)"
+    http_retries: int = 3
+    http_timeout: float = 20.0
     auto_sync: bool = True                # background fetch of all registered sources
     sync_interval_minutes: int = 180
     embeddings_enabled: bool = True

@@ -1,13 +1,15 @@
 from datetime import datetime, timezone
 
-from .base import RawJob, SourceAdapter
+from .base import BaseJobSource, RawJob
+from .registry import register
 
 
-class LeverAdapter(SourceAdapter):
-    name = "lever"
+@register
+class LeverAdapter(BaseJobSource):
+    provider = "lever"
 
-    def collect(self):
-        data = self._fetch(f"https://api.lever.co/v0/postings/{self.ats_id}?mode=json")
+    async def fetch_jobs(self, query=None):
+        data = await self._get(f"https://api.lever.co/v0/postings/{self.ats_id}?mode=json")
         out = []
         for j in data:
             cat = j.get("categories") or {}
