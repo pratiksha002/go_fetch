@@ -1,5 +1,5 @@
 """M = 0.35K + 0.20R + 0.15P + 0.15E + 0.15L, each component scaled to 0-100."""
-import re
+import numpy as np
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -29,11 +29,6 @@ def _sims(corpus: list[str], queries: list[str]):
         return [[0.0] * len(corpus) for _ in queries]
     n = len(corpus)
     return [list(cosine_similarity(m[n + i], m[:n])[0]) for i in range(len(queries))]
-
-
-def _cos(a, b) -> float:
-    na, nb = sum(x * x for x in a) ** .5, sum(x * x for x in b) ** .5
-    return sum(x * y for x, y in zip(a, b)) / (na * nb) if na and nb else 0.0
 
 
 def _cal(sim: float) -> float:
@@ -79,12 +74,27 @@ def rank_opportunities(profile: dict, prefs: dict, jobs: list[dict], embedder=No
     roles = " ".join(prefs.get("roles") or profile.get("roles") or [])
     proj = " ".join(f"{x.get('title', '')} {x.get('description', '')} {' '.join(x.get('tech', []))}" for x in profile.get("projects", []))
     queries = [_profile_text(profile), roles, proj]
-    if embedder is not None and all(j.get("embedding") for j in jobs):
-        qv = embedder.encode([q or " " for q in queries])
-        raw = [[_cos(q, j["embedding"]) for j in jobs] for q in qv]
-        sk, rl, pj = ([_cal(s) for s in r] for r in raw)          # sentence embeddings
-    else:
-        sk, rl, pj = ([min(1.0, s * k) for s in r] for r, k in zip(_sims([_job_text(j) for j in jobs], queries), (3, 4, 3.5)))
+    n = len(jobs)
+    sk, rl, pj = [0.0] * n, [0.0] * n, [0.0] * n
+    emb = [i for i, j in enumerate(jobs) if embedder is not None and j.get("embedding")]
+    rest = [i for i in range(n) if i not in set(emb)]          # listings not embedded yet fall back to TF-IDF individually
+    if emb:
+        q = np.asarray(embedder.encode([t or " " for t in queries]), dtype=np.float32)
+        m = np.asarray([jobs[i]["embedding"] for i in emb], dtype=np.float32)
+        q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
+        m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
+        sims = m @ q.T                                            # one matrix product instead of a Python loop
+        for k, i in enumerate(emb):
+            sk[i], rl[i], pj[i] = (_cal(float(s)) for s in sims[k])
+    if rest and emb:
+        for series in (sk, rl, pj):                                # impute: neither boosted nor penalised for lacking a vector
+            mean = float(np.mean([series[i] for i in emb]))
+            for i in rest:
+                series[i] = mean
+    elif rest:
+        raw = _sims([_job_text(jobs[i]) for i in rest], queries)
+        for k, i in enumerate(rest):
+            sk[i], rl[i], pj[i] = (min(1.0, raw[0][k] * 3), min(1.0, raw[1][k] * 4), min(1.0, raw[2][k] * 3.5))
     return [_score(profile, prefs, j, sk[i], rl[i], pj[i], bool(roles.strip())) for i, j in enumerate(jobs)]
 
 

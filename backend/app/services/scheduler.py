@@ -55,6 +55,7 @@ def run_source(db: Session, source: JobSource) -> dict:
     run.status = "ok" if result.get("ok") else "failed"
     run.fetched, run.created = result.get("fetched", 0), result.get("created", 0)
     run.updated, run.closed, run.error = result.get("updated", 0), result.get("closed", 0), result.get("error")
+    run.requests, run.credits = result.get("requests", 0), result.get("credits", 0.0)
     db.commit()
     return result
 

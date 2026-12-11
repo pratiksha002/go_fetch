@@ -1,3 +1,7 @@
+import hashlib
+import json
+import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -48,32 +52,76 @@ def _decorate(rows, profile, prefs, saved):
     return dicts
 
 
+_CACHE: "OrderedDict[int, tuple[float, str, list[dict]]]" = OrderedDict()
+CACHE_TTL, CACHE_USERS, MAX_SCORED = 120, 20, 3000
+
+
+def invalidate(user_id: int):
+    _CACHE.pop(user_id, None)
+
+
+def _scored(db: Session, user: User) -> list[dict]:
+    """Every visible open listing scored for this user. Cached briefly: filtering, sorting and paging then cost
+    nothing, and the heavy work (embeddings + ranking) runs once per profile/preferences/data change."""
+    profile, prefs = _ctx(db, user)
+    fb = db.scalar(select(func.count()).select_from(UserFeedback).where(UserFeedback.user_id == user.id))
+    n, last = db.execute(select(func.count(), func.max(Opportunity.last_verified)).where(Opportunity.status == "open")).one()
+    key = hashlib.md5(json.dumps([profile, prefs, fb, n, str(last)], sort_keys=True, default=str).encode()).hexdigest()
+    hit = _CACHE.get(user.id)
+    if hit and hit[1] == key and time.time() - hit[0] < CACHE_TTL:
+        _CACHE.move_to_end(user.id)
+        return hit[2]
+    stmt, e = _base_query(db, user), get_embedder()
+    if e and profile.get("skills") and n > MAX_SCORED:        # candidate retrieval: pgvector HNSW on Postgres
+        ptxt = " ".join(s["name"] for s in profile["skills"]) + " " + " ".join(prefs.get("roles") or [])
+        keep = set(nearest_ids(db, e.encode([ptxt])[0], MAX_SCORED))
+        keep |= set(db.scalars(select(Opportunity.id).where(          # not embedded yet: never hide them
+            Opportunity.status == "open", Opportunity.embedding.is_(None)).order_by(Opportunity.id.desc()).limit(MAX_SCORED)))
+        stmt = stmt.where(Opportunity.id.in_(keep))
+    items = _decorate(db.scalars(stmt).all(), profile, prefs, set())
+    for d in items:
+        d["description"] = (d["description"] or "")[:1200]    # keep the cache small; the detail view loads the full text
+    _CACHE[user.id] = (time.time(), key, items)
+    while len(_CACHE) > CACHE_USERS:
+        _CACHE.popitem(last=False)
+    return items
+
+
+def _diversify(items: list[dict]) -> list[dict]:
+    """Ordering only: each extra listing from the same company loses 1.5 points of rank, so one employer with
+    hundreds of similar roles can't fill the whole page. The score shown to the user is unchanged."""
+    seen: dict[str, int] = {}
+    ranked = []
+    for d in items:
+        k = seen.get(d["company"], 0)
+        seen[d["company"]] = k + 1
+        ranked.append((d["match"]["score"] - 1.5 * k, d))
+    ranked.sort(key=lambda t: -t[0])
+    return [d for _, d in ranked]
+
+
 @router.get("/opportunities")
 def list_opportunities(q: str = "", types: list[str] = Query([]), modes: list[str] = Query([]),
                        skills: list[str] = Query([]), countries: list[str] = Query([]), min_pay: int = 0,
                        sort: str = "match", page: int = 1, page_size: int = Query(12, le=50),
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
-    stmt = _base_query(db, user)
-    if types:
-        stmt = stmt.where(Opportunity.type.in_(types))
-    if modes:
-        stmt = stmt.where(Opportunity.mode.in_(modes))
-    if countries:
-        stmt = stmt.where(Opportunity.country.in_(countries))
-    if min_pay:
-        stmt = stmt.where(Opportunity.pay_monthly >= min_pay)   # unknown pay is excluded when a minimum is set
-    if q:
-        like = f"%{q}%"
-        stmt = stmt.where(or_(Opportunity.title.ilike(like), Opportunity.company.ilike(like), Opportunity.description.ilike(like)))
-    rows = [o for o in db.scalars(stmt).all() if all(s in (o.skills or []) for s in skills)]
-    profile, prefs = _ctx(db, user)
+    needle = q.lower().strip()
+
+    def keep(d):
+        return ((not types or d["type"] in types) and (not modes or d["mode"] in modes)
+                and (not countries or d["country"] in countries)
+                and (not min_pay or (d["pay_monthly"] or 0) >= min_pay)       # unknown pay never passes a minimum
+                and all(s in d["skills"] for s in skills)
+                and (not needle or needle in f"{d['title']} {d['company']} {d['description']} {' '.join(d['skills'])}".lower()))
     saved = set(db.scalars(select(SavedJob.opportunity_id).where(SavedJob.user_id == user.id)))
-    items = _decorate(rows, profile, prefs, saved)
+    items = [{**d, "saved": d["id"] in saved} for d in _scored(db, user) if keep(d)]
     key = {"match": lambda d: -d["match"]["score"],
            "new": lambda d: -(datetime.fromisoformat(d["first_seen"]).timestamp() if d["first_seen"] else 0),
            "deadline": lambda d: d["deadline"] or "9999",
            "pay": lambda d: -(d["pay_monthly"] or 0)}.get(sort, lambda d: -d["match"]["score"])
     items.sort(key=key)
+    if sort == "match":
+        items = _diversify(items)
     total, start = len(items), (max(page, 1) - 1) * page_size
     return {"items": items[start:start + page_size], "total": total, "page": page}
 
@@ -96,15 +144,9 @@ def get_opportunity(oid: int, user: User = Depends(current_user), db: Session = 
 
 @router.get("/recommendations")
 def recommendations(limit: int = Query(20, le=50), user: User = Depends(current_user), db: Session = Depends(get_db)):
-    profile, prefs = _ctx(db, user)
+    profile, _ = _ctx(db, user)
     saved = set(db.scalars(select(SavedJob.opportunity_id).where(SavedJob.user_id == user.id)))
-    stmt, e = _base_query(db, user), get_embedder()
-    if e and profile.get("skills"):      # pgvector narrows candidates before the full ranking
-        ptxt = " ".join(s["name"] for s in profile["skills"]) + " " + " ".join(prefs.get("roles") or [])
-        ids = nearest_ids(db, e.encode([ptxt])[0], 300)
-        stmt = stmt.where(Opportunity.id.in_(ids))
-    items = [d for d in _decorate(db.scalars(stmt).all(), profile, prefs, saved)
-             if d["match"]["eligibility"]["status"] != "not_eligible"]
+    items = [{**d, "saved": d["id"] in saved} for d in _scored(db, user) if d["match"]["eligibility"]["status"] != "not_eligible"]
     items.sort(key=lambda d: -d["match"]["score"])
     return {"items": items[:limit], "profile_complete": bool(profile.get("skills"))}
 
@@ -181,6 +223,7 @@ def feedback(body: FeedbackIn, user: User = Depends(current_user), db: Session =
     db.add(UserFeedback(user_id=user.id, opportunity_id=o.id, kind=body.kind,
                         company=o.company if body.kind == "hide_company" else None))
     db.commit()   # stored per user; never feeds a global model automatically
+    invalidate(user.id)
     return {"ok": True}
 
 

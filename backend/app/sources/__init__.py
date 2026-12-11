@@ -1,5 +1,5 @@
 """Importing this package registers every connector."""
-from . import ashby, breezy, greenhouse, lever, recruitee, teamtailor, workable, workday  # noqa: F401
+from . import adzuna, ashby, breezy, greenhouse, jooble, lever, recruitee, teamtailor, theirstack, workable, workday  # noqa: F401
 from .registry import REGISTRY, get_connector, register  # noqa: F401
 
 ADAPTERS = REGISTRY     # backward-compatible alias

@@ -59,3 +59,13 @@ def prepare_schema():
         if engine.dialect.name == "postgresql":
             c.execute(text("CREATE INDEX IF NOT EXISTS opportunities_embedding_hnsw "
                            "ON opportunities USING hnsw (embedding vector_cosine_ops)"))
+    from sqlalchemy import select, update
+    from sqlalchemy.orm import Session
+    from .models import Opportunity
+    from .services.normalize import norm_company
+    with Session(engine) as db:
+        rows = db.execute(select(Opportunity.id, Opportunity.company).where(Opportunity.company_norm.is_(None))).all()
+        for i in range(0, len(rows), 500):
+            for oid, comp in rows[i:i + 500]:
+                db.execute(update(Opportunity).where(Opportunity.id == oid).values(company_norm=norm_company(comp or "")))
+            db.commit()

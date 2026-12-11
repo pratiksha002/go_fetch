@@ -24,6 +24,12 @@ class RawJob:
     extra: dict = field(default_factory=dict)
 
 
+def domain_of(url: str | None) -> str | None:
+    from urllib.parse import urlsplit
+    host = urlsplit(url or "").netloc.lower()
+    return host[4:] if host.startswith("www.") else (host or None)
+
+
 def plain_text(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(s or ""))).strip()
 
@@ -48,14 +54,20 @@ class BaseJobSource(ABC):
     def __init__(self, ats_id: str, company: str, fetch=None, config: dict | None = None):
         self.ats_id, self.company, self.config = ats_id, company, config or {}
         self._fetch = fetch        # optional override (sync or async) used by tests and custom transports
+        self.state: dict = {}                       # provider cursor saved by the scheduler between runs
+        self.next_state: dict | None = None         # set by a connector after a successful fetch
+        self.budget_remaining: float | None = None  # credits left this month, set by the scheduler for metered providers
+        self.usage = {"requests": 0, "credits": 0.0}
 
     async def _get(self, url: str, text: bool = False, **kw):
+        self.usage["requests"] += 1
         if self._fetch:
             r = self._fetch(url)
             return await r if inspect.isawaitable(r) else r
         return await (http.get_text(url, **kw) if text else http.get_json(url, **kw))
 
     async def _post(self, url: str, body: dict, **kw):
+        self.usage["requests"] += 1
         if self._fetch:
             r = self._fetch(url, json=body)
             return await r if inspect.isawaitable(r) else r

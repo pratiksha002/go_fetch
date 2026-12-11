@@ -15,6 +15,14 @@ from .sync import sync_due
 
 log = logging.getLogger("gofetch.autosync")
 SEED = Path(__file__).resolve().parents[2] / "sources_seed.json"
+QUERIES = Path(__file__).resolve().parents[2] / "queries_seed.json"
+
+
+def _provider_ready(p: str) -> bool:
+    """A query provider is registered only when its credentials are configured (and, for Adzuna, its terms accepted)."""
+    return {"theirstack": bool(settings.theirstack_api_key),
+            "adzuna": bool(settings.adzuna_app_id and settings.adzuna_app_key and settings.adzuna_terms_accepted),
+            "jooble": bool(settings.jooble_api_key)}.get(p, False)
 
 
 def register_seed_sources() -> int:
@@ -24,6 +32,12 @@ def register_seed_sources() -> int:
         for s in json.loads(SEED.read_text()):
             if not db.scalar(select(JobSource).where(JobSource.ats == s["ats"], JobSource.ats_id == s["ats_id"])):
                 db.add(JobSource(company=s["company"], ats=s["ats"], provider=s["ats"], ats_id=s["ats_id"], career_url=s.get("career_url")))
+                n += 1
+        for q in json.loads(QUERIES.read_text()) if QUERIES.exists() else []:
+            slug = q["name"].lower().replace(" ", "-").replace(":", "")
+            if _provider_ready(q["provider"]) and not db.scalar(select(JobSource).where(JobSource.ats == q["provider"], JobSource.ats_id == slug)):
+                db.add(JobSource(company=q["name"], ats=q["provider"], provider=q["provider"], ats_id=slug, source_type="query",
+                                 config=q["config"], frequency_hours=q.get("frequency_hours", 24)))
                 n += 1
         db.commit()
     return n

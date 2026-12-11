@@ -19,6 +19,8 @@ from app.security import _hits
 @pytest.fixture()
 def client():
     _hits.clear()
+    from app.api import opportunities
+    opportunities._CACHE.clear()
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     return TestClient(app)

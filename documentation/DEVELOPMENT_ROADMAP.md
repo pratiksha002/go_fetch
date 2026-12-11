@@ -16,4 +16,5 @@
 | 1 Audit | Done | Reported in chat; conflicts found and fixed (duplicate sync paths). |
 | 2 Connector framework | Done | Async `BaseJobSource`, registry, HTTP retry/backoff/429, lease scheduler, `SyncRun`, provider provenance. |
 | 3 ATS connectors | Built, unverified live | Workable, Recruitee, Breezy, Teamtailor (RSS field names not fully documented, parsed tolerantly), Workday (experimental). Tested on mocked payloads only. iCIMS skipped (no public API). |
-| 4+ | Not started | TheirStack, Adzuna, Jooble, source discovery, n8n, admin dashboard UI, cost tracking. |
+| 4 Aggregators | Built, unverified live | TheirStack (request/response checked against its API reference), Adzuna, Jooble; query sources, credit caps and usage tracking, origin attribution, cross-source matching with confidence. Not yet run with real keys. |
+| 5+ | Not started | LinkedIn-specific review (decision: via TheirStack only), Apollo, source discovery, n8n, admin dashboard UI. |

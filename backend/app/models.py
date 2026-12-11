@@ -82,6 +82,7 @@ class JobSource(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # scheduler lease
+    state: Mapped[dict | None] = mapped_column(JSON, nullable=True)                                  # provider cursor, e.g. discovered_at_gte
     __table_args__ = (UniqueConstraint("ats", "ats_id"),)
 
 
@@ -108,6 +109,7 @@ class Opportunity(Base):
     apply_url: Mapped[str | None] = mapped_column(String(800), nullable=True)
     source_name: Mapped[str] = mapped_column(String(120), default="")
     status: Mapped[str] = mapped_column(String(12), default="open", index=True)  # open | closed
+    company_norm: Mapped[str | None] = mapped_column(String(200), index=True, nullable=True)
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
     embedding: Mapped[list | None] = mapped_column(Vec, nullable=True)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -126,6 +128,7 @@ class OpportunitySource(Base):
     provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
     first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    origin: Mapped[str | None] = mapped_column(String(80), nullable=True)     # where the provider found it, e.g. linkedin.com
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True, server_default=text("1.0"))   # 1.0 exact match; lower = fuzzy duplicate
     __table_args__ = (UniqueConstraint("opportunity_id", "source_id", "external_id"),)
 
@@ -186,3 +189,5 @@ class SyncRun(Base):
     updated: Mapped[int] = mapped_column(Integer, default=0)
     closed: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requests: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    credits: Mapped[float] = mapped_column(Float, default=0, server_default=text("0"))

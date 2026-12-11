@@ -6,15 +6,17 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api import admin, auth, opportunities, profiles
+from .config import settings
 from .database import prepare_schema
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+for _noisy in ("httpx", "httpx2", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)   # request URLs can contain API keys
 prepare_schema()
+if settings.secret_key.startswith("dev-only"):
+    logging.getLogger("gofetch").warning("Using the built-in development SECRET_KEY. Set SECRET_KEY (32+ characters) in .env.")
 
 from contextlib import asynccontextmanager
-
-from .config import settings
-
 
 @asynccontextmanager
 async def lifespan(_):

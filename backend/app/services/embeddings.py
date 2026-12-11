@@ -1,6 +1,7 @@
 """Sentence-Transformers embeddings stored in pgvector (PostgreSQL) or JSON (SQLite)."""
 import logging
-import math
+
+import numpy as np
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -20,7 +21,7 @@ class STEmbedder:
         self.model = SentenceTransformer(name)
 
     def encode(self, texts: list[str]) -> list[list[float]]:
-        return self.model.encode(texts, normalize_embeddings=True, batch_size=32).tolist()
+        return self.model.encode(texts, normalize_embeddings=True, batch_size=32, show_progress_bar=False).tolist()
 
 
 def get_embedder():
@@ -42,7 +43,7 @@ def set_embedder(e):          # tests and custom models
 
 
 def opp_text(o: Opportunity) -> str:
-    return f"{o.title}. {o.company}. Skills: {', '.join(o.skills or [])}. {(o.description or '')[:1500]}"
+    return f"{o.title}. {o.company}. Skills: {', '.join(o.skills or [])}. {(o.description or '')[:700]}"
 
 
 def embed_opportunities(db: Session, opps: list[Opportunity]) -> int:
@@ -70,11 +71,6 @@ def backfill(db: Session, batch: int = 64) -> int:
         n += done
 
 
-def cosine(a, b) -> float:
-    na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(x * x for x in b))
-    return sum(x * y for x, y in zip(a, b)) / (na * nb) if na and nb else 0.0
-
-
 def nearest_ids(db: Session, vec: list[float], limit: int = 300) -> list[int]:
     """Candidate retrieval. pgvector HNSW index on PostgreSQL; Python cosine on SQLite."""
     if engine.dialect.name == "postgresql":
@@ -84,4 +80,9 @@ def nearest_ids(db: Session, vec: list[float], limit: int = 300) -> list[int]:
         return [r[0] for r in rows]
     rows = db.execute(select(Opportunity.id, Opportunity.embedding).where(
         Opportunity.status == "open", Opportunity.embedding.is_not(None))).all()
-    return [i for i, _ in sorted(rows, key=lambda r: -cosine(vec, r[1]))[:limit]]
+    if not rows:
+        return []
+    m = np.asarray([r[1] for r in rows], dtype=np.float32)
+    q = np.asarray(vec, dtype=np.float32)
+    sims = (m @ q) / np.maximum(np.linalg.norm(m, axis=1) * np.linalg.norm(q), 1e-9)
+    return [rows[i][0] for i in np.argsort(-sims)[:limit]]

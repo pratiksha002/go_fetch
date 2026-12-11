@@ -1,0 +1,63 @@
+[
+ {
+  "provider": "theirstack",
+  "name": "TheirStack: India internships",
+  "frequency_hours": 24,
+  "config": {
+   "filters": {
+    "job_country_code_or": [
+     "IN"
+    ],
+    "employment_statuses_or": [
+     "internship"
+    ],
+    "posted_at_max_age_days": 30
+   },
+   "max_results": 75
+  }
+ },
+ {
+  "provider": "theirstack",
+  "name": "TheirStack: India data and ML roles",
+  "frequency_hours": 24,
+  "config": {
+   "filters": {
+    "job_country_code_or": [
+     "IN"
+    ],
+    "job_title_or": [
+     "data analyst",
+     "data scientist",
+     "machine learning",
+     "software engineer"
+    ],
+    "job_seniority_or": [
+     "junior"
+    ],
+    "posted_at_max_age_days": 30
+   },
+   "max_results": 75
+  }
+ },
+ {
+  "provider": "adzuna",
+  "name": "Adzuna: India internships",
+  "frequency_hours": 24,
+  "config": {
+   "country": "in",
+   "what": "intern",
+   "max_days_old": 14,
+   "pages": 3
+  }
+ },
+ {
+  "provider": "jooble",
+  "name": "Jooble: India internships",
+  "frequency_hours": 24,
+  "config": {
+   "keywords": "intern",
+   "location": "India",
+   "pages": 3
+  }
+ }
+]

@@ -9,7 +9,9 @@ pip install -r requirements.txt
 ADMIN_EMAILS=you@example.com uvicorn app.main:app
 # open http://localhost:8000
 ```
-That is all. On startup the app registers the sources in `backend/sources_seed.json`, fetches them in the background, and repeats every `SYNC_INTERVAL_MINUTES` (default 180). New listings are embedded with Sentence Transformers (`all-MiniLM-L6-v2`, downloaded on first run). If the model cannot load, ranking falls back to TF-IDF.
+Create `backend/.env` first (see `.env.example`); at minimum set `SECRET_KEY` to 32+ random characters (changing it signs everyone out) and `ADMIN_EMAILS`. Optionally set `HF_TOKEN` to speed up the one-time model download.
+
+On startup the app registers the sources in `backend/sources_seed.json`, fetches them in the background, and repeats every `SYNC_INTERVAL_MINUTES` (default 180). New listings are embedded with Sentence Transformers (`all-MiniLM-L6-v2`, downloaded on first run). If the model cannot load, ranking falls back to TF-IDF.
 
 Register, upload your resume on **Profile**, then browse **Discover**. The first fetch takes a few minutes; refresh to see listings.
 
@@ -20,6 +22,17 @@ Providers (see `GET /api/admin/providers`): `greenhouse`, `lever`, `ashby`, `wor
 A slug that doesn't exist is marked "failing" and retried with exponential backoff (up to 24h); one failing source never blocks the others, and a failed fetch never closes existing listings.
 
 Scheduling uses a database lease per source, so the API's `AUTO_SYNC` thread and `python -m app.workers.discovery_worker` can't sync the same source twice. When you deploy a worker, set `AUTO_SYNC=false` on the API (docker-compose does).
+
+## Aggregators (optional, off until configured)
+Query-based providers add jobs beyond the registered company boards. Add the credentials to `backend/.env`; matching sources from `backend/queries_seed.json` (India internships and junior data/ML roles) are then registered automatically.
+
+| Provider | Settings | Notes |
+|---|---|---|
+| TheirStack | `THEIRSTACK_API_KEY` | Includes LinkedIn-originated postings, with the origin recorded on each listing. 1 credit per job returned; `THEIRSTACK_MONTHLY_CREDIT_CAP` (default 200, the free tier) is a hard stop. Each run fetches only jobs discovered since the last run. |
+| Adzuna | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`, `ADZUNA_TERMS_ACCEPTED=true` | Adzuna's terms require a licence for commercial use; confirm yours before enabling. Descriptions are snippets. |
+| Jooble | `JOOBLE_API_KEY` | Snippets only; commercial terms not verified. |
+
+Aggregator listings never overwrite a company board's own text, never close board jobs, and age out after 45 days if no board vouches for them. `GET /api/admin/usage` shows this month's requests, credits, cap and estimated cost.
 
 ## PostgreSQL + pgvector (recommended for production)
 `docker compose -f infrastructure/docker-compose.yml up` then set `DATABASE_URL=postgresql+psycopg://gofetch:gofetch@localhost:5432/gofetch`. The app creates the `vector` extension, a `vector(384)` column and an HNSW cosine index itself. SQLite stores vectors as JSON and computes similarity in Python.

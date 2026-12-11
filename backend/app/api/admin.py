@@ -97,6 +97,29 @@ def sync_all(db: Session = Depends(get_db)):
     return {"results": sync_due(db)}
 
 
+@router.get("/usage")
+def usage(db: Session = Depends(get_db)):
+    """This month's requests and metered credits per provider, with the configured cap and an estimated cost."""
+    from datetime import datetime, timezone
+    from sqlalchemy import func
+    from ..config import settings
+    from ..services.sync import monthly_caps
+    start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    rows = db.execute(select(JobSource.provider, JobSource.ats, func.count(SyncRun.id), func.sum(SyncRun.requests), func.sum(SyncRun.credits),
+                             func.sum(SyncRun.fetched)).join(SyncRun, SyncRun.source_id == JobSource.id)
+                      .where(SyncRun.started_at >= start).group_by(JobSource.provider, JobSource.ats)).all()
+    agg: dict[str, dict] = {}
+    for prov, ats, runs_n, req, cred, fetched in rows:
+        a = agg.setdefault(prov or ats, {"runs": 0, "requests": 0, "credits": 0.0, "fetched": 0})
+        a["runs"] += runs_n; a["requests"] += int(req or 0); a["credits"] += float(cred or 0); a["fetched"] += int(fetched or 0)
+    caps, out = monthly_caps(), []
+    for p, a in sorted(agg.items()):
+        cap = caps.get(p)
+        est = round(a["credits"] * settings.theirstack_credit_price_usd, 2) if p == "theirstack" else None
+        out.append({"provider": p, **a, "credit_cap": cap, "credits_remaining": None if cap is None else max(0, cap - a["credits"]), "estimated_cost_usd": est})
+    return {"month_start": start, "items": out}
+
+
 @router.get("/runs")
 def runs(source_id: int | None = None, limit: int = 50, db: Session = Depends(get_db)):
     q = select(SyncRun).order_by(SyncRun.id.desc()).limit(min(limit, 200))

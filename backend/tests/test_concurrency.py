@@ -5,6 +5,7 @@ from app.database import SessionLocal
 from app.models import JobSource
 from app.services import embeddings as em
 from app.services.sync import sync_source
+from app.models import Opportunity
 from app.sources.base import RawJob
 
 
@@ -19,7 +20,7 @@ class Fake:
         return [RawJob(external_id=str(i), title=f"Dev {i}", company="Acme", url=f"https://a/{i}") for i in range(3)]
 
 
-def test_register_works_while_background_sync_is_embedding(client):
+def test_register_works_while_background_embedding_runs(client):
     em.set_embedder(SlowEmbedder())
     try:
         with SessionLocal() as db:
@@ -28,6 +29,7 @@ def test_register_works_while_background_sync_is_embedding(client):
         def run():
             with SessionLocal() as db:
                 sync_source(db, db.get(JobSource, 1), Fake())
+                em.backfill(db)            # the slow model step, run after the fetch like the real cycle
         t = threading.Thread(target=run); t.start()
         time.sleep(1)
         r = client.post("/api/auth/register", json={"email": "a@example.com", "password": "password123", "consent": True})
