@@ -20,7 +20,7 @@ def _now():
 def claim_due(db: Session, limit: int = 25, now: datetime | None = None, lease: int = LEASE_SECONDS) -> list[JobSource]:
     now = now or _now()
     ids = db.scalars(select(JobSource.id).where(
-        JobSource.enabled.is_(True),
+        JobSource.enabled.is_(True), JobSource.approval == "approved",
         or_(JobSource.next_sync.is_(None), JobSource.next_sync <= now),
         or_(JobSource.locked_until.is_(None), JobSource.locked_until < now),
     ).order_by(JobSource.next_sync).limit(limit)).all()

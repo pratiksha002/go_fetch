@@ -83,6 +83,8 @@ class JobSource(Base):
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # scheduler lease
     state: Mapped[dict | None] = mapped_column(JSON, nullable=True)                                  # provider cursor, e.g. discovered_at_gte
+    approval: Mapped[str] = mapped_column(String(12), default="approved", server_default="approved")   # approved | pending | rejected
+    discovered_from: Mapped[str | None] = mapped_column(String(500), nullable=True)
     __table_args__ = (UniqueConstraint("ats", "ats_id"),)
 
 

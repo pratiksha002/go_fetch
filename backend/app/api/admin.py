@@ -33,7 +33,7 @@ class SourcePatch(BaseModel):
 
 def _row(s: JobSource) -> dict:
     return {"id": s.id, "company": s.company, "provider": s.provider or s.ats, "ats_id": s.ats_id, "enabled": s.enabled,
-            "health": s.health, "frequency_hours": s.frequency_hours, "last_success": s.last_success,
+            "approval": s.approval, "discovered_from": s.discovered_from, "health": s.health, "frequency_hours": s.frequency_hours, "last_success": s.last_success,
             "next_sync": s.next_sync, "consecutive_failures": s.consecutive_failures, "last_error": s.last_error}
 
 
@@ -44,8 +44,50 @@ def providers():
 
 
 @router.get("/sources")
-def sources(db: Session = Depends(get_db)):
-    return {"items": [_row(s) for s in db.scalars(select(JobSource).order_by(JobSource.company))]}
+def sources(approval: str | None = None, db: Session = Depends(get_db)):
+    q = select(JobSource).order_by(JobSource.company)
+    if approval:
+        q = q.where(JobSource.approval == approval)
+    return {"items": [_row(s) for s in db.scalars(q)]}
+
+
+class ScanIn(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=20)
+    company: str | None = None
+
+
+@router.post("/discovery/run")
+def discovery_run(db: Session = Depends(get_db)):
+    """Looks for new boards in the apply links we already store."""
+    from ..services.discovery import discover_from_listings
+    return discover_from_listings(db)
+
+
+@router.post("/discovery/scan")
+def discovery_scan(body: ScanIn, db: Session = Depends(get_db)):
+    """Scans company careers pages (robots.txt respected) for links to supported boards."""
+    from ..services.discovery import discover_from_pages
+    return discover_from_pages(db, body.urls, body.company)
+
+
+@router.post("/sources/{sid}/approve")
+def approve(sid: int, db: Session = Depends(get_db)):
+    s = db.get(JobSource, sid)
+    if not s:
+        raise HTTPException(404, "Source not found.")
+    s.approval, s.enabled, s.next_sync = "approved", True, None
+    db.commit()
+    return _row(s)
+
+
+@router.post("/sources/{sid}/reject")
+def reject(sid: int, db: Session = Depends(get_db)):
+    s = db.get(JobSource, sid)
+    if not s:
+        raise HTTPException(404, "Source not found.")
+    s.approval, s.enabled = "rejected", False
+    db.commit()
+    return _row(s)
 
 
 @router.post("/sources", status_code=201)

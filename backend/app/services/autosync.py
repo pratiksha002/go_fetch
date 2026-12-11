@@ -47,6 +47,13 @@ def run_cycle():
     with SessionLocal() as db:
         results = sync_due(db)
         embedded = backfill(db)
+    if settings.discovery_enabled:
+        try:
+            with SessionLocal() as db:
+                from .discovery import discover_from_listings
+                discover_from_listings(db)
+        except Exception:
+            log.exception("discovery failed")
     ok = sum(1 for r in results if r.get("ok"))
     log.info("sync cycle: %d sources ok, %d failed, %d listings embedded", ok, len(results) - ok, embedded)
 

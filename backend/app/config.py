@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     adzuna_app_key: str = ""
     adzuna_terms_accepted: bool = False            # must be true: Adzuna's terms require a licence for commercial use
     jooble_api_key: str = ""
+    discovery_enabled: bool = True                 # find new company boards from listing URLs after each sync cycle
+    auto_approve_discovered: bool = True           # known ATS boards that pass validation start syncing; False = admin approval first
+    discovery_max_new_per_cycle: int = 15
     auto_sync: bool = True                # background fetch of all registered sources
     sync_interval_minutes: int = 180
     embeddings_enabled: bool = True

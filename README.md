@@ -23,6 +23,11 @@ A slug that doesn't exist is marked "failing" and retried with exponential backo
 
 Scheduling uses a database lease per source, so the API's `AUTO_SYNC` thread and `python -m app.workers.discovery_worker` can't sync the same source twice. When you deploy a worker, set `AUTO_SYNC=false` on the API (docker-compose does).
 
+## Source discovery
+After each sync cycle the app looks at the apply links it already holds. A link into a supported board (Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, Breezy) names that company's board; unknown boards are validated with a real fetch and, if they pass, registered and synced automatically (`AUTO_APPROVE_DISCOVERED=false` holds them as *pending* for an admin instead). Dead boards are remembered as *rejected* and not re-checked; temporary failures are retried next cycle. At most `DISCOVERY_MAX_NEW_PER_CYCLE` boards are added per cycle.
+Admin endpoints: `POST /api/admin/discovery/run`, `POST /api/admin/discovery/scan` (careers-page URLs; robots.txt is respected and nothing is fetched if it disallows), `GET /api/admin/sources?approval=pending`, `POST /api/admin/sources/{id}/approve|reject`.
+Unknown or unsupported sites are never crawled or registered automatically.
+
 ## Aggregators (optional, off until configured)
 Query-based providers add jobs beyond the registered company boards. Add the credentials to `backend/.env`; matching sources from `backend/queries_seed.json` (India internships and junior data/ML roles) are then registered automatically.
 

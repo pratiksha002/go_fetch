@@ -17,4 +17,6 @@
 | 2 Connector framework | Done | Async `BaseJobSource`, registry, HTTP retry/backoff/429, lease scheduler, `SyncRun`, provider provenance. |
 | 3 ATS connectors | Built, unverified live | Workable, Recruitee, Breezy, Teamtailor (RSS field names not fully documented, parsed tolerantly), Workday (experimental). Tested on mocked payloads only. iCIMS skipped (no public API). |
 | 4 Aggregators | Built, unverified live | TheirStack (request/response checked against its API reference), Adzuna, Jooble; query sources, credit caps and usage tracking, origin attribution, cross-source matching with confidence. Not yet run with real keys. |
-| 5+ | Not started | LinkedIn-specific review (decision: via TheirStack only), Apollo, source discovery, n8n, admin dashboard UI. |
+| 5 LinkedIn | Decided | No official job-read API and no scraping; LinkedIn-originated jobs arrive via TheirStack with origin recorded. |
+| 7 Source discovery | Built, unverified live | Board detection from stored URLs and robots-respecting page scans, validation, approval/rejection, per-cycle cap. Tested on mocked responses. |
+| 6, 8-11 | Not started | Apollo, n8n, ingestion webhook, Celery/Redis decision, admin dashboard UI, deployment hardening. |
