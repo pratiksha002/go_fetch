@@ -287,3 +287,74 @@ def test_login_response_includes_admin_flag(client):
     signup(client, "admin@example.com")
     r = client.post("/api/auth/login", json={"email": "admin@example.com", "password": "password123"}).json()
     assert r["user"]["is_admin"] is True
+
+
+def test_budget_exhaustion_pauses_until_next_month_without_counting_as_a_failure(client, monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(settings, "theirstack_monthly_credit_cap", 10)
+    with SessionLocal() as db:
+        s = JobSource(company="TS", ats="theirstack", ats_id="in", provider="theirstack", source_type="query", config={})
+        db.add(s); db.flush()
+        db.add(SyncRun(source_id=s.id, status="ok", credits=10)); db.commit()       # the whole cap is already used
+        r = sync_source(db, s)
+        assert r["ok"] is False
+        assert s.health == "paused" and s.consecutive_failures == 0 and "cap reached" in s.last_error
+        nxt = s.next_sync.replace(tzinfo=timezone.utc)
+        assert nxt.day == 1 and nxt > datetime.now(timezone.utc)
+
+
+def test_overview_has_config_and_embedding_coverage(client):
+    adm = signup(client, "admin@example.com")
+    with SessionLocal() as db:
+        db.add(JobSource(company="TS", ats="theirstack", ats_id="in", provider="theirstack", source_type="query", config={"max_results": 20}))
+        db.add_all([Opportunity(canonical_key="e1", company="A", title="T", type="Job", status="open", skills=[], embedding=[0.1, 0.2]),
+                    Opportunity(canonical_key="e2", company="A", title="U", type="Job", status="open", skills=[])]); db.commit()
+    d = client.get("/api/admin/overview", headers=adm).json()
+    assert d["sources"][0]["config"] == {"max_results": 20} and d["counts"]["embedded"] == 1 and d["counts"]["open_listings"] == 2
+    sid = d["sources"][0]["id"]
+    r = client.patch(f"/api/admin/sources/{sid}", json={"frequency_hours": 168, "config": {"max_results": 15}}, headers=adm).json()
+    assert r["frequency_hours"] == 168
+    assert client.get("/api/admin/overview", headers=adm).json()["sources"][0]["config"] == {"max_results": 15}
+
+
+def _two_countries(db, **kw):
+    for c in ("United States", "India"):                      # inserted US first so a plain tie would not favour India
+        db.add(Opportunity(canonical_key=f"p-{c}", company=f"Co {c}", title="Data Analyst", type="Job", mode="On-site", country=c,
+                           skills=["Python", "SQL"], description="python and sql analysis", status="open", apply_url="https://x"))
+    db.commit()
+
+
+def test_home_country_is_listed_first_but_nothing_is_hidden(client):
+    h = signup(client)
+    client.put("/api/profile", json={"data": {"skills": [{"name": "Python"}, {"name": "SQL"}]}}, headers=h)
+    with SessionLocal() as db:
+        _two_countries(db)
+    r = client.get("/api/opportunities", headers=h).json()
+    assert [i["country"] for i in r["items"]] == ["India", "United States"] and r["total"] == 2 and r["priority_country"] == "India"
+    scores = {i["country"]: i["match"]["score"] for i in r["items"]}
+    assert scores["India"] == scores["United States"]                                      # the shown score is not inflated
+    assert client.get("/api/recommendations", headers=h).json()["items"][0]["country"] == "India"
+    assert client.get("/api/opportunities?sort=pay", headers=h).json()["priority_country"] == ""   # explicit sorts ignore it
+
+
+def test_user_can_change_or_clear_the_priority_country(client):
+    h = signup(client)
+    client.put("/api/profile", json={"data": {"skills": [{"name": "Python"}, {"name": "SQL"}]}}, headers=h)
+    with SessionLocal() as db:
+        _two_countries(db)
+    client.put("/api/preferences", json={"data": {"home_country": "United States"}}, headers=h)
+    assert client.get("/api/opportunities", headers=h).json()["items"][0]["country"] == "United States"
+    client.put("/api/preferences", json={"data": {"home_country": ""}}, headers=h)
+    r = client.get("/api/opportunities", headers=h).json()
+    assert r["priority_country"] == "" and r["total"] == 2                                    # cleared: plain ranking
+
+
+def test_digest_lists_home_country_first(client, monkeypatch):
+    import app.services.email as em
+    h = signup(client)
+    with SessionLocal() as db:
+        _two_countries(db)
+        from app.models import User
+        u = db.query(User).one()
+        top = em.build_digest(db, u)
+        assert [o.country for o, _ in top] == ["India", "United States"]

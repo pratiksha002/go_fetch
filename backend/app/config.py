@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     auto_approve_discovered: bool = True           # known ATS boards that pass validation start syncing; False = admin approval first
     discovery_max_new_per_cycle: int = 15
     health_details: bool = True                    # /api/health shows which settings were loaded (no secrets). Set false in production.
+    priority_country: str = "India"               # listings in this country are listed first (users can change or clear it in Settings)
+    priority_bonus: float = 12.0                  # ordering points only; the match percentage shown is unchanged
     auto_sync: bool = True                # background fetch of all registered sources
     sync_interval_minutes: int = 180
     embeddings_enabled: bool = True

@@ -24,12 +24,21 @@ const ELIG = { eligible: ["ok", "Eligible"], potentially_eligible: ["warn", "Pot
 const dl = d => d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "Not listed";
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
+const theme = () => document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+const themeBtn = () => `<button class="theme" data-theme-toggle type="button" aria-label="Switch to ${theme() === "dark" ? "light" : "dark"} theme">${theme() === "dark" ? "☀ Light" : "☾ Dark"}</button>`;
+function setTheme(t) {
+  document.documentElement.setAttribute("data-theme", t);
+  try { localStorage.setItem("gf_theme", t); } catch (_) {}
+  document.querySelectorAll("[data-theme-toggle]").forEach(b => { b.textContent = t === "dark" ? "☀ Light" : "☾ Dark"; b.setAttribute("aria-label", `Switch to ${t === "dark" ? "light" : "dark"} theme`); });
+}
+document.addEventListener("click", e => { if (e.target.closest("[data-theme-toggle]")) setTheme(theme() === "dark" ? "light" : "dark"); });
+
 function shell(inner, sidebar = "", cls = "") {
   const h = location.hash || "#/";
   const link = (p, t) => `<a href="${p}" class="${h === p ? "on" : ""}">${t}</a>`;
   $("#app").innerHTML = `<header class="top"><a class="brand" href="#/"><span class="mark">G</span><span><b>Go Fetch</b><small>Your Opportunity Hub</small></span></a>
   <button class="menu" id="menu">Menu</button>
-  <nav id="nav">${link("#/", "Discover")}${link("#/saved", "Saved")}${link("#/tracker", "Tracker")}${link("#/profile", "Profile")}${link("#/settings", "Settings")}${ST.user && ST.user.is_admin ? link("#/admin", "Admin") : ""}<a href="#" id="out">Sign out</a></nav></header>
+  <nav id="nav">${link("#/", "Discover")}${link("#/saved", "Saved")}${link("#/tracker", "Tracker")}${link("#/profile", "Profile")}${link("#/settings", "Settings")}${ST.user && ST.user.is_admin ? link("#/admin", "Admin") : ""}<a href="#" id="out">Sign out</a>${themeBtn()}</nav></header>
   ${sidebar ? `<div class="shell">${sidebar}<main>${inner}</main></div>` : `<div class="page ${cls}">${inner}</div>`}`;
   $("#menu").onclick = () => $("#nav").classList.toggle("open");
   $("#out").onclick = e => { e.preventDefault(); logout(); };
@@ -38,7 +47,7 @@ function shell(inner, sidebar = "", cls = "") {
 /* ---------- auth ---------- */
 function authPage(mode) {
   const reg = mode === "register";
-  $("#app").innerHTML = `<form class="auth" id="af"><a class="brand" href="#/login" style="color:var(--ink)"><span class="mark">G</span><b style="font-size:22px">Go Fetch</b></a>
+  $("#app").innerHTML = `<form class="auth" id="af">${themeBtn()}<a class="brand" href="#/login" style="color:var(--text)"><span class="mark">G</span><b style="font-size:22px">Go Fetch</b></a>
   <h1>${reg ? "Create your account" : "Welcome back"}</h1>
   ${reg ? `<label>Full name<input name="full_name" autocomplete="name" required></label>` : ""}
   <label>Email<input name="email" type="email" autocomplete="email" required></label>
@@ -85,13 +94,13 @@ async function loadList(reset = true) {
   ST.loading = true; paintList();
   const f = ST.f, p = new URLSearchParams({ q: f.q, sort: f.sort, min_pay: f.min_pay, page: ST.page, page_size: 12 });
   ["types", "modes", "countries", "skills"].forEach(k => f[k].forEach(v => p.append(k, v)));
-  try { const d = await api("/opportunities?" + p); ST.items = ST.items.concat(d.items); ST.total = d.total; ST.err = null; }
+  try { const d = await api("/opportunities?" + p); ST.items = ST.items.concat(d.items); ST.total = d.total; ST.priority = d.priority_country || ""; ST.err = null; }
   catch (x) { ST.err = x.message; }
   ST.loading = false; paintList();
 }
 function paintList() {
   const g = $("#grid"); if (!g) return;
-  if ($("#count")) $("#count").innerHTML = ST.loading && !ST.items.length ? "Loading opportunities..." : `Showing <b>${ST.total}</b> opportunities`;
+  if ($("#count")) $("#count").innerHTML = ST.loading && !ST.items.length ? "Loading opportunities..." : `Showing <b>${ST.total}</b> opportunities${ST.priority ? ` · <span class="note2">${esc(ST.priority)} first</span>` : ""}`;
   if ($("#rv")) $("#rv").textContent = ST.f.min_pay ? `₹${ST.f.min_pay / 1000}K+` : "Any";
   if ($("#credit")) $("#credit").innerHTML = ST.items.some(i => i.attribution) ? 'Some listings are provided by <a href="https://www.adzuna.in/" target="_blank" rel="noopener noreferrer">The Adzuna API</a>.' : "";
   g.innerHTML = ST.err ? `<div class="empty"><b>We couldn't load opportunities.</b><br>${esc(ST.err)}<br><button class="btn" id="retry">Try again</button></div>`
@@ -215,6 +224,8 @@ async function settingsPage() {
   $("#sp").innerHTML = `<div class="panel"><h2>What you're looking for</h2>
   <div class="sg"><b>Opportunity types</b>${opts("types", ["Internship", "Hackathon", "Job"], pr.types)}</div>
   <div class="sg"><b>Work style</b>${opts("modes", ["Remote", "Hybrid", "On-site"], pr.modes)}</div>
+  <div class="sg"><b>Home country</b><small>Roles here are listed first. Other countries are still shown, just after.</small>
+    <select id="home" class="solo">${[...new Set(["India", ...countries, ...(pr.home_country ? [pr.home_country] : [])])].map(c => `<option value="${esc(c)}" ${(("home_country" in pr ? pr.home_country : "India") === c) ? "selected" : ""}>${esc(c)}</option>`).join("")}<option value="" ${"home_country" in pr && !pr.home_country ? "selected" : ""}>No priority</option></select></div>
   ${countries.length ? `<div class="sg"><b>Countries</b><small>Roles outside these countries rank lower.</small>${opts("countries", countries, pr.countries)}</div>` : ""}
   <div class="two"><label>Minimum stipend per month (₹)<input id="ms" type="number" min="0" step="1000" placeholder="No minimum" value="${esc(pr.min_stipend || "")}"></label>
   <label>Roles you want<input id="roles" placeholder="e.g. Data Analyst, ML Engineer" value="${esc((pr.roles || []).join(", "))}"></label></div></div>
@@ -227,7 +238,7 @@ async function settingsPage() {
   <div class="savebar"><span id="dirty" style="margin-right:auto;color:var(--muted)">Changes are saved when you press Save.</span><button class="btn pri" id="sv" style="padding:10px 24px">Save settings</button></div>`;
   $("#sp").oninput = $("#sp").onchange = () => { $("#dirty").textContent = "You have unsaved changes."; };
   $("#sv").onclick = async () => { const pk = k => [...document.querySelectorAll(`[data-pk=${k}]:checked`)].map(c => c.value);
-    try { await api("/preferences", { method: "PUT", body: { data: { types: pk("types"), modes: pk("modes"), countries: pk("countries"), min_stipend: +$("#ms").value || 0, roles: $("#roles").value.split(",").map(s => s.trim()).filter(Boolean) } } });
+    try { await api("/preferences", { method: "PUT", body: { data: { types: pk("types"), modes: pk("modes"), countries: pk("countries"), home_country: $("#home").value, min_stipend: +$("#ms").value || 0, roles: $("#roles").value.split(",").map(s => s.trim()).filter(Boolean) } } });
       await api("/notifications/preferences", { method: "PUT", body: { daily: $("#daily").checked, paused: $("#paused").checked, hour: +$("#hour").value } });
       $("#dirty").textContent = "Saved."; toast("Settings saved"); } catch (x) { toast(x.message); } };
   $("#dig").onclick = async () => { try { const r = await api("/notifications/send-digest", { method: "POST" }); toast(r.sent ? `Digest sent with ${r.sent} opportunities` : r.skipped || r.error || "Nothing to send"); } catch (x) { toast(x.message); } };
@@ -242,16 +253,16 @@ function ago(s) {
   if (m < -1) { const f = -m; return f < 60 ? `in ${f} min` : f < 1440 ? `in ${Math.round(f / 60)} h` : `in ${Math.round(f / 1440)} d`; }
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 }
-const HEALTH = { ok: ["ok", "Healthy"], failing: ["no", "Failing"], new: ["q", "Not run yet"], pending: ["warn", "Needs approval"], rejected: ["no", "Rejected"], disabled: ["q", "Disabled"] };
+const HEALTH = { ok: ["ok", "Healthy"], failing: ["no", "Failing"], new: ["q", "Not run yet"], pending: ["warn", "Needs approval"], paused: ["warn", "Paused (cap reached)"], rejected: ["no", "Rejected"], disabled: ["q", "Disabled"] };
 async function adminPage() {
   shell(`<h1>Admin</h1><p>Where jobs come from, whether each source is working, and what the paid ones have used.</p><div id="ad">Loading...</div>`, "", "wide");
   let d, runs;
   try { [d, runs] = await Promise.all([api("/admin/overview"), api("/admin/runs?limit=12")]); }
   catch (x) { if ($("#ad")) $("#ad").innerHTML = `<div class="panel"><b>${esc(x.message)}</b><p style="color:var(--muted)">Admin screens need your email in <code>ADMIN_EMAILS</code> in the <code>.env</code> file, then a restart.</p></div>`; return; }
   if (!$("#ad")) return;
-  const name = Object.fromEntries(d.sources.map(s => [s.id, s.company]));
+  const name = Object.fromEntries(d.sources.map(s => [s.id, s.company])), cfg = Object.fromEntries(d.sources.map(s => [s.id, s.config || {}]));
   const sum = Object.entries(d.summary).map(([k, v]) => `<span class="b ${(HEALTH[k] || ["q"])[0]}">${v} ${(HEALTH[k] || [0, k])[1].toLowerCase()}</span>`).join(" ");
-  const usage = d.usage.length ? d.usage.map(u => `<div class="usage"><b>${esc(u.provider)}</b> <span>${u.requests} requests, ${u.fetched} jobs fetched${u.credit_cap != null ? `, <b>${u.credits}</b> of ${u.credit_cap} credits used (${u.credits_remaining} left)` : ""}${u.estimated_cost_usd != null ? `, about $${u.estimated_cost_usd}` : ""}</span></div>`).join("") : '<p style="color:var(--muted);margin:0">No usage yet this month.</p>';
+  const usage = d.usage.length ? d.usage.map(u => `<div class="usage"><b>${esc(u.provider)}</b> <span>${u.requests} requests, ${u.fetched} jobs fetched${u.credit_cap != null ? `, <b>${u.credits}</b> of ${u.credit_cap} credits used (${u.credits_remaining} left)` : ""}${u.estimated_cost_usd != null ? ` (worth about $${u.estimated_cost_usd} at paid prices; free on the free plan)` : ""}</span></div>`).join("") : '<p style="color:var(--muted);margin:0">No usage yet this month.</p>';
   const rows = d.sources.map(s => {
     const h = HEALTH[s.approval !== "approved" ? s.approval : (!s.enabled ? "disabled" : s.health)] || HEALTH.new, r = s.last_run;
     const acts = [`<button class="btn" data-a="sync:${s.id}">Sync now</button>`];
@@ -261,14 +272,23 @@ async function adminPage() {
       <td><span class="b ${h[0]}">${h[1]}</span>${s.consecutive_failures ? `<br><small>${s.consecutive_failures} failure${s.consecutive_failures > 1 ? "s" : ""} in a row</small>` : ""}</td>
       <td>${r ? `${r.fetched} fetched<br><small>${r.created} new · ${r.closed} closed</small>` : "—"}</td>
       <td>${ago(s.last_success)}<br><small>next ${s.next_sync ? ago(s.next_sync) : "when due"}</small></td>
-      <td class="err">${s.last_error ? `<span title="${esc(s.last_error)}">${esc(s.last_error.slice(0, 90))}</span>` : ""}</td><td class="acts2">${acts.join(" ")}</td></tr>`;
+      <td class="err">${s.last_error ? `<span title="${esc(s.last_error)}">${esc(s.last_error.slice(0, 90))}</span>` : ""}</td>
+      <td class="sched"><select data-f="${s.id}" aria-label="How often">${[[6, "Every 6 hours"], [12, "Every 12 hours"], [24, "Daily"], [48, "Every 2 days"], [72, "Every 3 days"], [168, "Weekly"]].map(([h, t]) => `<option value="${h}" ${h === s.frequency_hours ? "selected" : ""}>${t}</option>`).join("")}${[6, 12, 24, 48, 72, 168].includes(s.frequency_hours) ? "" : `<option value="${s.frequency_hours}" selected>Every ${s.frequency_hours} h</option>`}</select>
+      ${s.provider === "theirstack" ? `<br><label class="mini2">Max jobs per run <input type="number" min="1" max="100" data-m="${s.id}" value="${s.config.max_results || 100}"></label>` : ""}</td><td class="acts2">${acts.join(" ")}</td></tr>`;
   }).join("");
   const list = (a, empty) => a.length ? a.map(x => `<div class="usage"><b>${esc(x.name)}</b> <span>${x.count}</span></div>`).join("") : `<p style="color:var(--muted);margin:0">${empty}</p>`;
-  $("#ad").innerHTML = `<div class="panel"><h2>Sources ${sum}</h2><div class="scrollx"><table class="tbl"><thead><tr><th>Source</th><th>Health</th><th>Last sync</th><th>Updated</th><th>Problem</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+  $("#ad").innerHTML = `<div class="panel"><h2>Sources ${sum}</h2><div class="scrollx"><table class="tbl"><thead><tr><th>Source</th><th>Health</th><th>Last sync</th><th>Updated</th><th>Problem</th><th>Schedule</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="acts"><button class="btn pri" data-a="syncdue">Sync everything due</button><button class="btn" data-a="discover">Look for new company boards</button></div></div>
-  <div class="two"><div class="panel"><h2>Paid usage this month</h2>${usage}</div>
-  <div class="panel"><h2>Where ${d.counts.open_listings} open listings come from</h2>${list(d.counts.by_provider, "No listings yet.")}<h4 style="margin:14px 0 6px">Original site (when a provider says)</h4>${list(d.counts.by_origin, "No origin data yet. It appears once an aggregator such as TheirStack returns listings.")}</div></div>
+  <div class="two"><div class="panel"><h2>Usage this month</h2><p style="color:var(--muted);margin:-4px 0 8px;font-size:13px">Requests and jobs fetched per provider. Only providers with a credit cap are metered.</p>${usage}</div>
+  <div class="panel"><h2>Where ${d.counts.open_listings} open listings come from</h2><p style="color:var(--muted);margin:-4px 0 8px;font-size:13px">Matching model has processed ${d.counts.embedded} of ${d.counts.open_listings} listings${d.counts.embedded < d.counts.open_listings ? "; the rest use simpler keyword matching until it catches up" : ""}.</p>${list(d.counts.by_provider, "No listings yet.")}<h4 style="margin:14px 0 6px">Original site (when a provider says)</h4>${list(d.counts.by_origin, "No origin data yet. It appears once an aggregator such as TheirStack returns listings.")}</div></div>
   <div class="panel"><h2>Recent syncs</h2>${runs.items.length ? runs.items.map(r => `<div class="usage"><span><b>${esc(name[r.source_id] || "Source " + r.source_id)}</b> · ${ago(r.started_at)}</span><span><span class="b ${r.status === "ok" ? "ok" : "no"}">${r.status}</span> ${r.fetched} fetched, ${r.created} new${r.error ? ` · <small title="${esc(r.error)}">${esc(r.error.slice(0, 60))}</small>` : ""}</span></div>`).join("") : '<p style="color:var(--muted);margin:0">Nothing has run yet.</p>'}</div>`;
+  $("#ad").onchange = async e => {
+    const t = e.target;
+    try {
+      if (t.dataset.f) { await api(`/admin/sources/${t.dataset.f}`, { method: "PATCH", body: { frequency_hours: +t.value } }); toast("Schedule saved"); }
+      else if (t.dataset.m) { const n = Math.max(1, Math.min(100, +t.value || 1)); await api(`/admin/sources/${t.dataset.m}`, { method: "PATCH", body: { config: { ...cfg[t.dataset.m], max_results: n } } }); cfg[t.dataset.m].max_results = n; toast(`Max ${n} jobs per run saved`); }
+    } catch (x) { toast(x.message); }
+  };
   $("#ad").onclick = async e => {
     const b = e.target.closest("[data-a]"); if (!b) return;
     const [act, id, en] = b.dataset.a.split(":"); b.disabled = true; const old = b.textContent; b.textContent = "Working...";

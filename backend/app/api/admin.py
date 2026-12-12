@@ -172,7 +172,7 @@ def overview(db: Session = Depends(get_db)):
     rows = []
     for s in db.scalars(select(JobSource).order_by(JobSource.company)):
         r = last.get(s.id)
-        rows.append({**_row(s), "source_type": s.source_type,
+        rows.append({**_row(s), "source_type": s.source_type, "config": s.config or {},
                      "last_run": None if not r else {"status": r.status, "fetched": r.fetched, "created": r.created, "updated": r.updated,
                                                      "closed": r.closed, "credits": r.credits, "finished_at": r.finished_at}})
     def bucket(x):
@@ -188,6 +188,7 @@ def overview(db: Session = Depends(get_db)):
                            .group_by(OpportunitySource.origin).order_by(func.count(func.distinct(OpportunitySource.opportunity_id)).desc()).limit(10)).all()
     return {"summary": summary, "sources": rows, "usage": usage(db)["items"],
             "counts": {"open_listings": db.scalar(select(func.count()).select_from(Opportunity).where(Opportunity.status == "open")),
+                       "embedded": db.scalar(select(func.count()).select_from(Opportunity).where(Opportunity.status == "open", Opportunity.embedding.is_not(None))),
                        "by_provider": [{"name": p or "unknown", "count": n} for p, n in sorted(by_provider, key=lambda t: -t[1])],
                        "by_origin": [{"name": o, "count": n} for o, n in by_origin]}}
 

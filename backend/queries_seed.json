@@ -2,7 +2,7 @@
  {
   "provider": "theirstack",
   "name": "TheirStack: India internships",
-  "frequency_hours": 24,
+  "frequency_hours": 168,
   "config": {
    "filters": {
     "job_country_code_or": [
@@ -13,13 +13,13 @@
     ],
     "posted_at_max_age_days": 30
    },
-   "max_results": 75
+   "max_results": 20
   }
  },
  {
   "provider": "theirstack",
   "name": "TheirStack: India data and ML roles",
-  "frequency_hours": 24,
+  "frequency_hours": 168,
   "config": {
    "filters": {
     "job_country_code_or": [
@@ -36,7 +36,7 @@
     ],
     "posted_at_max_age_days": 30
    },
-   "max_results": 75
+   "max_results": 20
   }
  },
  {

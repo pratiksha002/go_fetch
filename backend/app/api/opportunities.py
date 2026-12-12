@@ -18,6 +18,7 @@ from ..security import current_user
 from ..services.email import send_daily_digest
 from ..services.embeddings import get_embedder, nearest_ids
 from ..services.normalize import opp_dict
+from ..services.priority import adjusted, home_country
 
 router = APIRouter(prefix="/api", tags=["opportunities"])
 STATUSES = ["saved", "interested", "applied", "interviewing", "offered", "rejected", "withdrawn"]
@@ -87,15 +88,16 @@ def _scored(db: Session, user: User) -> list[dict]:
     return items
 
 
-def _diversify(items: list[dict]) -> list[dict]:
-    """Ordering only: each extra listing from the same company loses 1.5 points of rank, so one employer with
-    hundreds of similar roles can't fill the whole page. The score shown to the user is unchanged."""
+def _diversify(items: list[dict], home: str) -> list[dict]:
+    """Ordering only: listings in the user's home country get a bonus, and each extra listing from the same company
+    loses 1.5 points of rank, so one employer with hundreds of similar roles can't fill the whole page.
+    The score shown to the user is unchanged."""
     seen: dict[str, int] = {}
     ranked = []
-    for d in items:
+    for d in sorted(items, key=lambda d: -adjusted(d["match"]["score"], d["country"], home)):
         k = seen.get(d["company"], 0)
         seen[d["company"]] = k + 1
-        ranked.append((d["match"]["score"] - 1.5 * k, d))
+        ranked.append((adjusted(d["match"]["score"], d["country"], home) - 1.5 * k, d))
     ranked.sort(key=lambda t: -t[0])
     return [d for _, d in ranked]
 
@@ -120,10 +122,11 @@ def list_opportunities(q: str = "", types: list[str] = Query([]), modes: list[st
            "deadline": lambda d: d["deadline"] or "9999",
            "pay": lambda d: -(d["pay_monthly"] or 0)}.get(sort, lambda d: -d["match"]["score"])
     items.sort(key=key)
+    home = home_country(_ctx(db, user)[1])
     if sort == "match":
-        items = _diversify(items)
+        items = _diversify(items, home)
     total, start = len(items), (max(page, 1) - 1) * page_size
-    return {"items": items[start:start + page_size], "total": total, "page": page}
+    return {"items": items[start:start + page_size], "total": total, "page": page, "priority_country": home if sort == "match" else ""}
 
 
 @router.get("/opportunities/facets")
@@ -144,10 +147,11 @@ def get_opportunity(oid: int, user: User = Depends(current_user), db: Session = 
 
 @router.get("/recommendations")
 def recommendations(limit: int = Query(20, le=50), user: User = Depends(current_user), db: Session = Depends(get_db)):
-    profile, _ = _ctx(db, user)
+    profile, prefs = _ctx(db, user)
+    home = home_country(prefs)
     saved = set(db.scalars(select(SavedJob.opportunity_id).where(SavedJob.user_id == user.id)))
     items = [{**d, "saved": d["id"] in saved} for d in _scored(db, user) if d["match"]["eligibility"]["status"] != "not_eligible"]
-    items.sort(key=lambda d: -d["match"]["score"])
+    items.sort(key=lambda d: -adjusted(d["match"]["score"], d["country"], home))
     return {"items": items[:limit], "profile_complete": bool(profile.get("skills"))}
 
 

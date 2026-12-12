@@ -67,6 +67,10 @@ def sync_source(db: Session, source: JobSource, adapter=None) -> dict:
         source.consecutive_failures = (source.consecutive_failures or 0) + 1
         permanent = isinstance(exc, SourceError) and exc.kind in ("not_found", "config", "budget")
         source.next_sync = now + timedelta(hours=24 if permanent else min(2 ** source.consecutive_failures, 24))
+        if isinstance(exc, SourceError) and exc.kind == "budget":      # not a fault: wait for the credits to renew
+            source.health, source.consecutive_failures = "paused", 0
+            source.last_error = "Monthly credit cap reached. Resumes next month (or raise the cap in .env)."
+            source.next_sync = (now.replace(day=1, hour=0, minute=0, second=0, microsecond=0) + timedelta(days=32)).replace(day=1)
         db.commit()
         return {"ok": False, "error": source.last_error, "fetched": 0, **_usage(adapter)}
 

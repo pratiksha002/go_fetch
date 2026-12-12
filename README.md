@@ -15,6 +15,10 @@ On startup the app registers the sources in `backend/sources_seed.json`, fetches
 
 Register, upload your resume on **Profile**, then browse **Discover**. The first fetch takes a few minutes; refresh to see listings.
 
+## Home-country priority and themes
+Listings in your home country (default **India**; change or clear it in Settings → Home country, or set `PRIORITY_COUNTRY` in `.env`) are listed first under "Best match". Nothing is hidden, and the match percentage on each card is not inflated; it only changes the order (`PRIORITY_BONUS`, default 12 points). The digest and recommendations use the same order, and the other sort options ignore it.
+Light and dark themes: the **Dark/Light** button sits in the top bar (and on the login page). The first visit follows your system setting, and your choice is remembered.
+
 ## Admin screen
 Log in with an email listed in `ADMIN_EMAILS` and an **Admin** link appears in the top bar. It shows each source's health, last sync, jobs fetched, and the error if it's failing, with buttons to sync, retry, enable/disable and approve/reject discovered sources. It also shows paid-provider usage this month and where listings come from (including the original site, such as linkedin.com, when a provider reports it).
 
