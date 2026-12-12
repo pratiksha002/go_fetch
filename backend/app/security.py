@@ -51,9 +51,12 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
     return user
 
 
+def is_admin_email(email: str) -> bool:
+    return email.lower() in {e.strip().lower() for e in settings.admin_emails.split(",") if e.strip()}
+
+
 def admin_user(user: User = Depends(current_user)) -> User:
-    admins = {e.strip().lower() for e in settings.admin_emails.split(",") if e.strip()}
-    if user.email.lower() not in admins:
+    if not is_admin_email(user.email):
         raise HTTPException(403, "Admin access required.")
     return user
 

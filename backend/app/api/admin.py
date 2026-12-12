@@ -162,6 +162,36 @@ def usage(db: Session = Depends(get_db)):
     return {"month_start": start, "items": out}
 
 
+@router.get("/overview")
+def overview(db: Session = Depends(get_db)):
+    """Everything the Admin screen shows, in one call."""
+    from sqlalchemy import func
+    from ..models import Opportunity, OpportunitySource
+    latest = select(func.max(SyncRun.id)).group_by(SyncRun.source_id)
+    last = {r.source_id: r for r in db.scalars(select(SyncRun).where(SyncRun.id.in_(latest)))}
+    rows = []
+    for s in db.scalars(select(JobSource).order_by(JobSource.company)):
+        r = last.get(s.id)
+        rows.append({**_row(s), "source_type": s.source_type,
+                     "last_run": None if not r else {"status": r.status, "fetched": r.fetched, "created": r.created, "updated": r.updated,
+                                                     "closed": r.closed, "credits": r.credits, "finished_at": r.finished_at}})
+    def bucket(x):
+        return "disabled" if (not x["enabled"] and x["approval"] == "approved") else x["approval"] if x["approval"] != "approved" else x["health"]
+    summary: dict[str, int] = {}
+    for x in rows:
+        summary[bucket(x)] = summary.get(bucket(x), 0) + 1
+    opened = select(Opportunity.id).where(Opportunity.status == "open")
+    by_provider = db.execute(select(OpportunitySource.provider, func.count(func.distinct(OpportunitySource.opportunity_id)))
+                             .where(OpportunitySource.opportunity_id.in_(opened)).group_by(OpportunitySource.provider)).all()
+    by_origin = db.execute(select(OpportunitySource.origin, func.count(func.distinct(OpportunitySource.opportunity_id)))
+                           .where(OpportunitySource.opportunity_id.in_(opened), OpportunitySource.origin.is_not(None))
+                           .group_by(OpportunitySource.origin).order_by(func.count(func.distinct(OpportunitySource.opportunity_id)).desc()).limit(10)).all()
+    return {"summary": summary, "sources": rows, "usage": usage(db)["items"],
+            "counts": {"open_listings": db.scalar(select(func.count()).select_from(Opportunity).where(Opportunity.status == "open")),
+                       "by_provider": [{"name": p or "unknown", "count": n} for p, n in sorted(by_provider, key=lambda t: -t[1])],
+                       "by_origin": [{"name": o, "count": n} for o, n in by_origin]}}
+
+
 @router.get("/runs")
 def runs(source_id: int | None = None, limit: int = 50, db: Session = Depends(get_db)):
     q = select(SyncRun).order_by(SyncRun.id.desc()).limit(min(limit, 200))

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..models import User, UserPreference, UserProfile
-from ..security import client_key, create_token, current_user, hash_password, rate_limit, verify_password
+from ..security import client_key, create_token, current_user, hash_password, is_admin_email, rate_limit, verify_password
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -56,7 +56,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(401, "Email or password is incorrect.")
     if not user.verified:
         raise HTTPException(403, "Verify your email before signing in.")
-    return {"token": create_token(user.id), "user": {"id": user.id, "email": user.email, "full_name": user.full_name}}
+    return {"token": create_token(user.id), "user": {"id": user.id, "email": user.email, "full_name": user.full_name, "is_admin": is_admin_email(user.email)}}
 
 
 @router.post("/auth/verify-email")
@@ -71,7 +71,7 @@ def verify_email(token: str, db: Session = Depends(get_db)):
 
 @router.get("/me")
 def me(user: User = Depends(current_user)):
-    return {"id": user.id, "email": user.email, "full_name": user.full_name}
+    return {"id": user.id, "email": user.email, "full_name": user.full_name, "is_admin": is_admin_email(user.email)}
 
 
 @router.delete("/me", status_code=204)

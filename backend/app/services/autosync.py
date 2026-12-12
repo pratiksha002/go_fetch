@@ -68,5 +68,9 @@ def _loop():
 
 
 def start():
+    from ..main import _config_summary
+    c = _config_summary()
+    log.info("config: env files=%s | providers active=%s | admin emails set=%s", c["env_files_found"] or "NONE FOUND",
+             [p for p, on in c["providers_active"].items() if on] or "none", c["admin_emails_configured"])
     log.info("registered %d new sources", register_seed_sources())
     threading.Thread(target=_loop, daemon=True, name="autosync").start()

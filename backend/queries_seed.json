@@ -53,11 +53,11 @@
  {
   "provider": "jooble",
   "name": "Jooble: India internships",
-  "frequency_hours": 24,
+  "frequency_hours": 48,
   "config": {
    "keywords": "intern",
    "location": "India",
-   "pages": 3
+   "pages": 1
   }
  }
 ]

@@ -219,3 +219,71 @@ def test_query_seeds_register_only_with_credentials(client, monkeypatch):
     with SessionLocal() as db:
         providers = {s.provider for s in db.query(JobSource).filter(JobSource.source_type == "query")}
     assert providers == {"theirstack"}                                          # adzuna lacks terms acceptance, jooble lacks a key
+
+
+def test_jooble_host_is_configurable(monkeypatch):
+    seen = []
+    serve(lambda r: seen.append(str(r.url)) or httpx.Response(200, json={"jobs": []}))
+    monkeypatch.setattr(settings, "jooble_host", "in.jooble.org")
+    asyncio.run(JoobleAdapter("q", "Jooble", config={"keywords": "intern"}).fetch_jobs())
+    assert seen == ["https://in.jooble.org/api/jb-key"]
+
+
+def test_adzuna_listings_carry_attribution_in_the_api(client):
+    h = signup(client)
+    with SessionLocal() as db:
+        db.add_all([Opportunity(canonical_key="a1", company="Zeta", title="Intern", type="Internship", status="open", skills=[], source_name="adzuna"),
+                    Opportunity(canonical_key="a2", company="Acme", title="Dev", type="Job", status="open", skills=[], source_name="Acme")])
+        db.commit()
+    items = {i["company"]: i for i in client.get("/api/opportunities", headers=h).json()["items"]}
+    assert items["Zeta"]["attribution"]["label"] == "Adzuna" and items["Zeta"]["attribution"]["url"].startswith("https://www.adzuna")
+    assert items["Acme"]["attribution"] is None
+
+
+def test_health_reports_what_was_loaded_without_secrets(client):
+    body = client.get("/api/health").json()
+    cfg = body["config"]
+    assert body["status"] == "ok" and cfg["providers_active"] == {"theirstack": True, "adzuna": True, "jooble": True}   # the fixture sets all keys
+    assert "ts-test-key" not in json.dumps(body) and "key1" not in json.dumps(body)                                     # no secret values, only yes/no
+    assert set(cfg) >= {"env_files_found", "misnamed_env_files", "admin_emails_configured", "embeddings", "secret_key_is_default"}
+    settings.health_details = False
+    try:
+        assert client.get("/api/health").json() == {"status": "ok"}
+    finally:
+        settings.health_details = True
+
+
+def test_env_file_is_found_from_backend_folder_regardless_of_cwd():
+    from app.config import ENV_FILES
+    from pathlib import Path
+    assert any(Path(p).parent.name == "backend" for p in ENV_FILES) and ENV_FILES[-1] == ".env"
+
+
+def test_admin_overview_and_me_flag(client):
+    h, adm = signup(client, "user@example.com"), signup(client, "admin@example.com")
+    assert client.get("/api/me", headers=h).json()["is_admin"] is False and client.get("/api/me", headers=adm).json()["is_admin"] is True
+    assert client.get("/api/admin/overview", headers=h).status_code == 403
+    with SessionLocal() as db:
+        ok = JobSource(company="Good", ats="greenhouse", ats_id="g", health="ok")
+        bad = JobSource(company="Bad", ats="greenhouse", ats_id="b", health="failing", last_error="not_found: HTTP 404")
+        off = JobSource(company="Off", ats="lever", ats_id="o", enabled=False)
+        pend = JobSource(company="Pend", ats="lever", ats_id="p", approval="pending", enabled=False)
+        db.add_all([ok, bad, off, pend]); db.flush()
+        o = Opportunity(canonical_key="x", company="Good", title="Dev", type="Job", status="open", skills=[])
+        db.add(o); db.flush()
+        db.add_all([OpportunitySource(opportunity_id=o.id, source_id=ok.id, provider="greenhouse", url="https://g/1"),
+                    OpportunitySource(opportunity_id=o.id, source_id=ok.id, provider="theirstack", origin="linkedin.com", url="https://l/1", external_id="9"),
+                    SyncRun(source_id=ok.id, status="ok", fetched=12, created=3)])
+        db.commit()
+    d = client.get("/api/admin/overview", headers=adm).json()
+    assert d["summary"] == {"ok": 1, "failing": 1, "disabled": 1, "pending": 1}
+    good = next(s for s in d["sources"] if s["company"] == "Good")
+    assert good["last_run"]["fetched"] == 12 and next(s for s in d["sources"] if s["company"] == "Bad")["last_error"].startswith("not_found")
+    assert d["counts"]["open_listings"] == 1 and {"name": "linkedin.com", "count": 1} in d["counts"]["by_origin"]
+    assert {c["name"] for c in d["counts"]["by_provider"]} == {"greenhouse", "theirstack"}
+
+
+def test_login_response_includes_admin_flag(client):
+    signup(client, "admin@example.com")
+    r = client.post("/api/auth/login", json={"email": "admin@example.com", "password": "password123"}).json()
+    assert r["user"]["is_admin"] is True

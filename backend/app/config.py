@@ -1,8 +1,13 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_HERE = Path(__file__).resolve()
+ENV_FILES = (str(_HERE.parents[2] / ".env"), str(_HERE.parents[1] / ".env"), ".env")   # repo root, backend/, current folder
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ENV_FILES, extra="ignore")
 
     database_url: str = "sqlite:///./gofetch.db"
     secret_key: str = "dev-only-insecure-key-set-SECRET_KEY-in-env-0123456789"
@@ -22,14 +27,16 @@ class Settings(BaseSettings):
     theirstack_api_key: str = ""
     theirstack_monthly_credit_cap: int = 200       # hard stop; 1 credit = 1 job returned. Raise it only after checking your plan.
     theirstack_max_results_per_run: int = 100
-    theirstack_credit_price_usd: float = 0.0327    # $49 / 1,500 credits, used for cost estimates only
+    theirstack_credit_price_usd: float = 0.0127    # $19 / 1,500 credits (official pricing page); estimates only, check your plan
     adzuna_app_id: str = ""
     adzuna_app_key: str = ""
     adzuna_terms_accepted: bool = False            # must be true: Adzuna's terms require a licence for commercial use
     jooble_api_key: str = ""
+    jooble_host: str = "jooble.org"               # use in.jooble.org if your key was issued there (keys may be per country site)
     discovery_enabled: bool = True                 # find new company boards from listing URLs after each sync cycle
     auto_approve_discovered: bool = True           # known ATS boards that pass validation start syncing; False = admin approval first
     discovery_max_new_per_cycle: int = 15
+    health_details: bool = True                    # /api/health shows which settings were loaded (no secrets). Set false in production.
     auto_sync: bool = True                # background fetch of all registered sources
     sync_interval_minutes: int = 180
     embeddings_enabled: bool = True

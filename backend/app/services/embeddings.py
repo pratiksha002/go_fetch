@@ -13,6 +13,7 @@ from ..models import Opportunity
 log = logging.getLogger("gofetch.embeddings")
 _embedder = None
 _tried = False
+_error: str | None = None
 
 
 class STEmbedder:
@@ -26,13 +27,14 @@ class STEmbedder:
 
 def get_embedder():
     """Returns the embedder, or None when disabled or unavailable (ranking then falls back to TF-IDF)."""
-    global _embedder, _tried
+    global _embedder, _tried, _error
     if _embedder is None and not _tried and settings.embeddings_enabled:
         _tried = True
         try:
             _embedder = STEmbedder(settings.embedding_model)
             log.info("embedding model loaded: %s", settings.embedding_model)
         except Exception as exc:
+            _error = str(exc)[:300]
             log.warning("embeddings unavailable, using TF-IDF fallback: %s", exc)
     return _embedder
 
@@ -86,3 +88,11 @@ def nearest_ids(db: Session, vec: list[float], limit: int = 300) -> list[int]:
     q = np.asarray(vec, dtype=np.float32)
     sims = (m @ q) / np.maximum(np.linalg.norm(m, axis=1) * np.linalg.norm(q), 1e-9)
     return [rows[i][0] for i in np.argsort(-sims)[:limit]]
+
+
+def status() -> dict:
+    if not settings.embeddings_enabled:
+        return {"state": "disabled", "ranking": "keyword (TF-IDF)"}
+    if _embedder is not None:
+        return {"state": "loaded", "ranking": "sentence embeddings"}
+    return {"state": "unavailable" if _tried else "not loaded yet", "ranking": "keyword (TF-IDF) fallback", "error": _error}

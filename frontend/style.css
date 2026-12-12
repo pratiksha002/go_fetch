@@ -123,3 +123,14 @@ aside.open{transform:none}main{padding:14px}}
 .danger{border-color:var(--red)!important;box-shadow:0 0 0 3px var(--red-t)!important}
 .savebar{position:sticky;bottom:12px;display:flex;gap:10px;align-items:center;justify-content:flex-end;background:#fff;border:2px solid var(--ink);border-radius:14px;padding:10px 14px;box-shadow:var(--glow)}
 @media(max-width:800px){.two{grid-template-columns:1fr}}
+
+.attr{display:inline-flex;align-items:center;justify-content:center;min-width:116px;height:23px;border:1.5px solid var(--ink);border-radius:6px;background:#fff;color:var(--ink);font-weight:700;font-size:12.5px;text-decoration:none}
+
+/* admin */
+.page.wide{max-width:1240px}.scrollx{overflow-x:auto;margin-bottom:6px}
+.tbl{width:100%;border-collapse:separate;border-spacing:0;border:2px solid var(--ink);border-radius:12px;overflow:hidden;background:#fff;font-size:13.5px}
+.tbl th{background:var(--tint);text-align:left;padding:9px 12px;border-bottom:2px solid var(--ink);white-space:nowrap}
+.tbl td{padding:9px 12px;border-bottom:1px solid var(--soft);vertical-align:top}.tbl tr:last-child td{border-bottom:0}
+.tbl small{color:var(--muted)}.tbl .err{max-width:260px;color:#b3202f;font-size:12.5px}.acts2{white-space:nowrap}.acts2 .btn{padding:4px 10px;font-size:12.5px;margin-right:4px}
+.usage{display:flex;justify-content:space-between;gap:14px;padding:7px 0;border-bottom:1px solid var(--soft)}.usage:last-child{border:0}
+.panel h2 .b{font-size:12px;margin-left:6px;vertical-align:middle}

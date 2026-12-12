@@ -19,7 +19,7 @@ class JoobleAdapter(BaseJobSource):
         for page in range(1, int(c.get("pages", 3)) + 1):
             body = {"keywords": c.get("keywords", ""), "location": c.get("location", ""), "page": str(page),
                     "ResultOnPage": str(c.get("results_per_page", 50))}
-            data = await self._post(f"https://jooble.org/api/{settings.jooble_api_key}", body)
+            data = await self._post(f"https://{settings.jooble_host}/api/{settings.jooble_api_key}", body)
             rows = data.get("jobs") or []
             for j in rows:
                 if not j.get("title") or not j.get("link"):

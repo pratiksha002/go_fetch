@@ -62,6 +62,9 @@ def run_source(db: Session, source: JobSource) -> dict:
 
 def run_due(db: Session, limit: int = 25) -> list[dict]:
     out = []
-    for s in claim_due(db, limit):
-        out.append({"source": s.company, **run_source(db, s)})
+    for _ in range(limit):
+        claimed = claim_due(db, 1)          # one at a time: a source waiting in the queue is never locked meanwhile
+        if not claimed:
+            break
+        out.append({"source": claimed[0].company, **run_source(db, claimed[0])})
     return out

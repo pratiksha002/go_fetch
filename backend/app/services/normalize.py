@@ -90,7 +90,8 @@ def opp_dict(o, with_vec: bool = False) -> dict:
             "degree_required": o.degree_required, "duration": o.duration,
             "deadline": o.deadline.isoformat() if o.deadline else None,
             "published_at": o.published_at.isoformat() if o.published_at else None,
-            "apply_url": o.apply_url, "source_name": o.source_name, "status": o.status, "is_sample": o.is_sample,
+            "apply_url": o.apply_url, "source_name": o.source_name,
+            "attribution": {"label": "Adzuna", "url": "https://www.adzuna.in/", "note": "The Adzuna API"} if (o.source_name or "").lower() == "adzuna" else None, "status": o.status, "is_sample": o.is_sample,
             "first_seen": o.first_seen.isoformat() if o.first_seen else None,
             "last_verified": o.last_verified.isoformat() if o.last_verified else None,
             **({"embedding": o.embedding} if with_vec else {})}

@@ -46,9 +46,29 @@ def favicon():
     return Response(status_code=204)
 
 
+def _config_summary() -> dict:
+    from .services import embeddings
+    from .services.autosync import _provider_ready
+    here = Path(__file__).resolve()
+    dirs = {Path.cwd(), here.parents[1], here.parents[2]}
+    return {
+        "env_files_found": [str(d / ".env") for d in dirs if (d / ".env").is_file()],
+        "misnamed_env_files": [str(d / n) for d in dirs for n in (".env.txt", "env", ".env.example.txt") if (d / n).is_file()],
+        "working_directory": str(Path.cwd()),
+        "secret_key_is_default": settings.secret_key.startswith("dev-only"),
+        "admin_emails_configured": bool(settings.admin_emails.strip()),
+        "providers_active": {p: _provider_ready(p) for p in ("theirstack", "adzuna", "jooble")},
+        "embeddings": embeddings.status(),
+        "auto_sync": settings.auto_sync,
+    }
+
+
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    out = {"status": "ok"}
+    if settings.health_details:
+        out["config"] = _config_summary()
+    return out
 
 
 FRONT = Path(__file__).resolve().parents[2] / "frontend"

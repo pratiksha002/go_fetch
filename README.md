@@ -15,6 +15,13 @@ On startup the app registers the sources in `backend/sources_seed.json`, fetches
 
 Register, upload your resume on **Profile**, then browse **Discover**. The first fetch takes a few minutes; refresh to see listings.
 
+## Admin screen
+Log in with an email listed in `ADMIN_EMAILS` and an **Admin** link appears in the top bar. It shows each source's health, last sync, jobs fetched, and the error if it's failing, with buttons to sync, retry, enable/disable and approve/reject discovered sources. It also shows paid-provider usage this month and where listings come from (including the original site, such as linkedin.com, when a provider reports it).
+
+## Check that it's configured
+Open http://localhost:8000/api/health (no login needed). It lists which `.env` file was found, which providers have keys, whether `ADMIN_EMAILS` is set, and whether the embedding model loaded. Common Windows problem: the settings file saved as `.env.txt`; turn on "File name extensions" in File Explorer and rename it to exactly `.env`. The file can live in `backend\` (next to `requirements.txt`) or the repo root. Set `HEALTH_DETAILS=false` in production.
+If the model fails with "Application Control policy has blocked this file", Windows is blocking a library file; try `pip install --force-reinstall --no-cache-dir regex`, or set `EMBEDDINGS_ENABLED=false` (ranking then uses the keyword method).
+
 ## Sources
 Providers (see `GET /api/admin/providers`): `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `teamtailor`, `breezy`, and the experimental `workday`.
 `ats_id` is the board slug from the company's careers URL (Workday: `tenant|shard|site`). Add sources in `backend/sources_seed.json` or via the admin API:

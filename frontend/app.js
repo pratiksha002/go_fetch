@@ -24,13 +24,13 @@ const ELIG = { eligible: ["ok", "Eligible"], potentially_eligible: ["warn", "Pot
 const dl = d => d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "Not listed";
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
-function shell(inner, sidebar = "") {
+function shell(inner, sidebar = "", cls = "") {
   const h = location.hash || "#/";
   const link = (p, t) => `<a href="${p}" class="${h === p ? "on" : ""}">${t}</a>`;
   $("#app").innerHTML = `<header class="top"><a class="brand" href="#/"><span class="mark">G</span><span><b>Go Fetch</b><small>Your Opportunity Hub</small></span></a>
   <button class="menu" id="menu">Menu</button>
-  <nav id="nav">${link("#/", "Discover")}${link("#/saved", "Saved")}${link("#/tracker", "Tracker")}${link("#/profile", "Profile")}${link("#/settings", "Settings")}<a href="#" id="out">Sign out</a></nav></header>
-  ${sidebar ? `<div class="shell">${sidebar}<main>${inner}</main></div>` : `<div class="page">${inner}</div>`}`;
+  <nav id="nav">${link("#/", "Discover")}${link("#/saved", "Saved")}${link("#/tracker", "Tracker")}${link("#/profile", "Profile")}${link("#/settings", "Settings")}${ST.user && ST.user.is_admin ? link("#/admin", "Admin") : ""}<a href="#" id="out">Sign out</a></nav></header>
+  ${sidebar ? `<div class="shell">${sidebar}<main>${inner}</main></div>` : `<div class="page ${cls}">${inner}</div>`}`;
   $("#menu").onclick = () => $("#nav").classList.toggle("open");
   $("#out").onclick = e => { e.preventDefault(); logout(); };
 }
@@ -75,7 +75,7 @@ function card(o) {
   <p class="desc">${esc(o.description || "No description provided by the source.")}</p>
   <div class="tags">${o.skills.slice(0, 5).map(s => `<span class="tag ${m.matching_skills.includes(s) ? "have" : ""}">${esc(s)}</span>`).join("")}</div>
   <div class="meta"><span>Deadline: ${dl(o.deadline)}</span>${o.duration ? `<span>${esc(o.duration)}</span>` : ""}</div></div>
-  <div class="cf"><span>via ${esc(o.source_name || "source")} ${o.is_sample ? '<span class="sample">sample</span>' : ""}</span>
+  <div class="cf"><span>${o.attribution ? `<a class="attr" href="${esc(o.attribution.url)}" target="_blank" rel="noopener noreferrer">${esc(o.attribution.label)}</a>` : `via ${esc(o.source_name || "source")}`} ${o.is_sample ? '<span class="sample">sample</span>' : ""}</span>
   <span><button class="save" data-save="${o.id}" aria-pressed="${o.saved}">${o.saved ? "Saved" : "Save"}</button>
   <a class="apply" href="${esc(o.apply_url || "#")}" target="_blank" rel="noopener noreferrer" data-apply="${o.id}">Apply Now</a></span></div></article>`;
 }
@@ -93,6 +93,7 @@ function paintList() {
   const g = $("#grid"); if (!g) return;
   if ($("#count")) $("#count").innerHTML = ST.loading && !ST.items.length ? "Loading opportunities..." : `Showing <b>${ST.total}</b> opportunities`;
   if ($("#rv")) $("#rv").textContent = ST.f.min_pay ? `₹${ST.f.min_pay / 1000}K+` : "Any";
+  if ($("#credit")) $("#credit").innerHTML = ST.items.some(i => i.attribution) ? 'Some listings are provided by <a href="https://www.adzuna.in/" target="_blank" rel="noopener noreferrer">The Adzuna API</a>.' : "";
   g.innerHTML = ST.err ? `<div class="empty"><b>We couldn't load opportunities.</b><br>${esc(ST.err)}<br><button class="btn" id="retry">Try again</button></div>`
     : ST.items.length ? ST.items.map(card).join("") + (ST.items.length < ST.total ? `<div class="note"><button class="btn" id="more">Show more</button></div>` : "")
     : ST.loading ? "" : `<div class="empty"><b>No opportunities match these filters.</b><br>Clear a filter, or add sources in the admin API so Go Fetch can discover more.</div>`;
@@ -102,7 +103,7 @@ async function discover() {
   shell(`<div id="banner"></div><div class="search"><span>🔍</span><input id="q" placeholder="Search opportunities, companies, skills..." value="${esc(ST.f.q)}" aria-label="Search"></div>
   <div class="bar"><span id="count"></span><span><button class="btn fbtn" id="openf">Filters</button>
   <select id="sort" aria-label="Sort">${[["match", "Best match"], ["new", "Recently added"], ["deadline", "Deadline approaching"], ["pay", "Highest stipend"]].map(([v, t]) => `<option value="${v}" ${ST.f.sort === v ? "selected" : ""}>${t}</option>`).join("")}</select></span></div>
-  <div class="grid" id="grid"></div>`, sidebar());
+  <div class="grid" id="grid"></div><p id="credit" style="color:var(--muted);font-size:12.5px;margin-top:18px"></p>`, sidebar());
   api("/profile").then(d => { if (!(d.profile.skills || []).length && $("#banner")) $("#banner").innerHTML = `<div class="banner">Add your resume so match scores reflect you. <a href="#/profile">Set up your profile</a></div>`; }).catch(() => {});
   $("#q").oninput = debounce(e => { ST.f.q = e.target.value; loadList(); }, 300);
   $("#sort").onchange = e => { ST.f.sort = e.target.value; loadList(); };
@@ -233,12 +234,62 @@ async function settingsPage() {
   $("#del").onclick = async () => { if (confirm("This permanently deletes your account, resume and saved data. Continue?")) { await api("/me", { method: "DELETE" }); logout(); } };
 }
 
-function route() {
+/* ---------- admin ---------- */
+const utc = s => s ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + "Z") : null;
+function ago(s) {
+  const d = utc(s); if (!d) return "never";
+  const m = Math.round((Date.now() - d) / 60000);
+  if (m < -1) { const f = -m; return f < 60 ? `in ${f} min` : f < 1440 ? `in ${Math.round(f / 60)} h` : `in ${Math.round(f / 1440)} d`; }
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+}
+const HEALTH = { ok: ["ok", "Healthy"], failing: ["no", "Failing"], new: ["q", "Not run yet"], pending: ["warn", "Needs approval"], rejected: ["no", "Rejected"], disabled: ["q", "Disabled"] };
+async function adminPage() {
+  shell(`<h1>Admin</h1><p>Where jobs come from, whether each source is working, and what the paid ones have used.</p><div id="ad">Loading...</div>`, "", "wide");
+  let d, runs;
+  try { [d, runs] = await Promise.all([api("/admin/overview"), api("/admin/runs?limit=12")]); }
+  catch (x) { if ($("#ad")) $("#ad").innerHTML = `<div class="panel"><b>${esc(x.message)}</b><p style="color:var(--muted)">Admin screens need your email in <code>ADMIN_EMAILS</code> in the <code>.env</code> file, then a restart.</p></div>`; return; }
+  if (!$("#ad")) return;
+  const name = Object.fromEntries(d.sources.map(s => [s.id, s.company]));
+  const sum = Object.entries(d.summary).map(([k, v]) => `<span class="b ${(HEALTH[k] || ["q"])[0]}">${v} ${(HEALTH[k] || [0, k])[1].toLowerCase()}</span>`).join(" ");
+  const usage = d.usage.length ? d.usage.map(u => `<div class="usage"><b>${esc(u.provider)}</b> <span>${u.requests} requests, ${u.fetched} jobs fetched${u.credit_cap != null ? `, <b>${u.credits}</b> of ${u.credit_cap} credits used (${u.credits_remaining} left)` : ""}${u.estimated_cost_usd != null ? `, about $${u.estimated_cost_usd}` : ""}</span></div>`).join("") : '<p style="color:var(--muted);margin:0">No usage yet this month.</p>';
+  const rows = d.sources.map(s => {
+    const h = HEALTH[s.approval !== "approved" ? s.approval : (!s.enabled ? "disabled" : s.health)] || HEALTH.new, r = s.last_run;
+    const acts = [`<button class="btn" data-a="sync:${s.id}">Sync now</button>`];
+    if (s.approval === "pending") acts.push(`<button class="btn pri" data-a="approve:${s.id}">Approve</button>`, `<button class="btn" data-a="reject:${s.id}">Reject</button>`);
+    else acts.push(s.health === "failing" ? `<button class="btn" data-a="retry:${s.id}">Retry</button>` : "", `<button class="btn" data-a="toggle:${s.id}:${s.enabled}">${s.enabled ? "Disable" : "Enable"}</button>`);
+    return `<tr><td><b>${esc(s.company)}</b><br><small>${esc(s.provider)}${s.source_type === "query" ? " · search" : ""}</small></td>
+      <td><span class="b ${h[0]}">${h[1]}</span>${s.consecutive_failures ? `<br><small>${s.consecutive_failures} failure${s.consecutive_failures > 1 ? "s" : ""} in a row</small>` : ""}</td>
+      <td>${r ? `${r.fetched} fetched<br><small>${r.created} new · ${r.closed} closed</small>` : "—"}</td>
+      <td>${ago(s.last_success)}<br><small>next ${s.next_sync ? ago(s.next_sync) : "when due"}</small></td>
+      <td class="err">${s.last_error ? `<span title="${esc(s.last_error)}">${esc(s.last_error.slice(0, 90))}</span>` : ""}</td><td class="acts2">${acts.join(" ")}</td></tr>`;
+  }).join("");
+  const list = (a, empty) => a.length ? a.map(x => `<div class="usage"><b>${esc(x.name)}</b> <span>${x.count}</span></div>`).join("") : `<p style="color:var(--muted);margin:0">${empty}</p>`;
+  $("#ad").innerHTML = `<div class="panel"><h2>Sources ${sum}</h2><div class="scrollx"><table class="tbl"><thead><tr><th>Source</th><th>Health</th><th>Last sync</th><th>Updated</th><th>Problem</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="acts"><button class="btn pri" data-a="syncdue">Sync everything due</button><button class="btn" data-a="discover">Look for new company boards</button></div></div>
+  <div class="two"><div class="panel"><h2>Paid usage this month</h2>${usage}</div>
+  <div class="panel"><h2>Where ${d.counts.open_listings} open listings come from</h2>${list(d.counts.by_provider, "No listings yet.")}<h4 style="margin:14px 0 6px">Original site (when a provider says)</h4>${list(d.counts.by_origin, "No origin data yet. It appears once an aggregator such as TheirStack returns listings.")}</div></div>
+  <div class="panel"><h2>Recent syncs</h2>${runs.items.length ? runs.items.map(r => `<div class="usage"><span><b>${esc(name[r.source_id] || "Source " + r.source_id)}</b> · ${ago(r.started_at)}</span><span><span class="b ${r.status === "ok" ? "ok" : "no"}">${r.status}</span> ${r.fetched} fetched, ${r.created} new${r.error ? ` · <small title="${esc(r.error)}">${esc(r.error.slice(0, 60))}</small>` : ""}</span></div>`).join("") : '<p style="color:var(--muted);margin:0">Nothing has run yet.</p>'}</div>`;
+  $("#ad").onclick = async e => {
+    const b = e.target.closest("[data-a]"); if (!b) return;
+    const [act, id, en] = b.dataset.a.split(":"); b.disabled = true; const old = b.textContent; b.textContent = "Working...";
+    try {
+      if (act === "sync" || act === "retry") { const r = await api(`/admin/sources/${id}/${act}`, { method: "POST" }); toast(r.ok ? `Done: ${r.fetched} jobs fetched, ${r.created} new` : `Failed: ${r.error}`); }
+      else if (act === "approve" || act === "reject") { await api(`/admin/sources/${id}/${act}`, { method: "POST" }); toast(act === "approve" ? "Approved. It will sync soon." : "Rejected"); }
+      else if (act === "toggle") { await api(`/admin/sources/${id}`, { method: "PATCH", body: { enabled: en !== "true" } }); toast(en === "true" ? "Disabled" : "Enabled"); }
+      else if (act === "syncdue") { const r = await api("/admin/sync-due", { method: "POST" }); toast(`Synced ${r.results.length} sources`); }
+      else if (act === "discover") { const r = await api("/admin/discovery/run", { method: "POST" }); toast(`Found ${r.candidates} candidate boards; added ${r.registered.length + r.pending.length}`); }
+    } catch (x) { toast(x.message); }
+    adminPage();
+  };
+}
+
+async function route() {
+  if (ST.token && !ST.user) { try { ST.user = await api("/me"); } catch (_) { return; } }
   const h = location.hash || "#/";
   if (!ST.token && h !== "#/register") return authPage("login");
   if (h === "#/register") return authPage("register");
   if (h === "#/login") { location.hash = "#/"; return; }
-  ({ "#/saved": savedPage, "#/tracker": trackerPage, "#/profile": profilePage, "#/settings": settingsPage }[h] || discover)();
+  ({ "#/saved": savedPage, "#/tracker": trackerPage, "#/profile": profilePage, "#/settings": settingsPage, "#/admin": adminPage }[h] || discover)();
 }
 window.addEventListener("hashchange", route);
 document.body.insertAdjacentHTML("beforeend", `<div class="scrim" id="scrim"><div class="modal" id="modal" role="dialog" aria-modal="true"></div></div>`);
