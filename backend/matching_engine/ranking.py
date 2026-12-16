@@ -5,7 +5,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from .eligibility import evaluate_eligibility
-from .taxonomy import CONCEPTS
+from .taxonomy import CONCEPTS, RELATED, SOFT
 
 W = {"K": 0.35, "R": 0.20, "P": 0.15, "E": 0.15, "L": 0.15}
 STEM = ("computer", "data", "software", "engineer", "information", "statistics", "mathematics", "ai", "science")
@@ -105,10 +105,28 @@ def score_opportunity(profile: dict, prefs: dict, job: dict, embedder=None) -> d
 def _score(profile, prefs, job, sk_str, role_str, proj_str, has_roles):
     mine = {s["name"] for s in profile.get("skills", [])}
     req = list(job.get("skills") or [])
-    matched = [s for s in req if s in mine]
-    missing = [s for s in req if s not in mine]
+    pref = [x for x in (job.get("preferred_skills") or []) if x not in req]
+    weight = lambda k, nice: (0.25 if k in SOFT else 1.0) * (0.4 if nice else 1.0)       # soft skills and nice-to-haves count less
+
+    def credit(k):                                  # 1 for the exact skill, 0.5 for a close relative (PostgreSQL when you know SQL)
+        if k in mine:
+            return 1.0, None
+        rel = sorted(RELATED.get(k, set()) & mine)
+        return (0.5, rel[0]) if rel else (0.0, None)
+    got = tot = 0.0
+    matched, missing, related, pref_have, pref_missing = [], [], [], [], []
+    for nice, group in ((False, req), (True, pref)):
+        for k in group:
+            c, via = credit(k)
+            got, tot = got + weight(k, nice) * c, tot + weight(k, nice)
+            if c == 1.0:
+                (pref_have if nice else matched).append(k)
+            elif c:
+                related.append(f"{k} (you know {via})")
+            else:
+                (pref_missing if nice else missing).append(k)
     concepts = _concepts(mine, job)
-    overlap = len(matched) / len(req) if req else None
+    overlap = got / tot if tot else None
     K = (0.65 * overlap + 0.2 * min(1, len(concepts)) + 0.15 * sk_str) * 100 if overlap is not None else sk_str * 100
     R = role_str * 100 if has_roles else 50.0
     P = proj_str * 100
@@ -123,6 +141,10 @@ def _score(profile, prefs, job, sk_str, role_str, proj_str, has_roles):
     why = []
     if matched:
         why.append(f"You already list {len(matched)} of {len(req)} required skills ({', '.join(matched[:4])}).")
+    if related:
+        why.append(f"Close matches: {', '.join(related[:3])}.")
+    if pref_have:
+        why.append(f"You also have nice-to-haves: {', '.join(pref_have[:3])}.")
     for c in concepts:
         why.append(f"Your skills point to {c}, which this role asks for.")
     if rel:
@@ -130,6 +152,9 @@ def _score(profile, prefs, job, sk_str, role_str, proj_str, has_roles):
     if not why:
         why.append("Little overlap found between your profile and this listing.")
     concerns += [f"Missing: {', '.join(missing[:5])}."] if missing else []
+    concerns += [f"Nice to have, not required: {', '.join(pref_missing[:4])}."] if pref_missing else []
+    if job.get("level") in ("senior", "lead") and (profile.get("experience_years") or 0) < 3:
+        concerns.append("This is a senior-level role.")
     concerns += elig["unknowns"] + ([r for r in elig["reasons"] if elig["status"] == "not_eligible"])
     if elig["status"] == "not_eligible":
         rec = "Probably not a fit: an explicit requirement is not met."
@@ -140,5 +165,6 @@ def _score(profile, prefs, job, sk_str, role_str, proj_str, has_roles):
     else:
         rec = "Weak match based on the information available."
     return {"score": round(M), "components": {"K": round(K), "R": round(R), "P": round(P), "E": round(E), "L": round(L)},
-            "eligibility": elig, "matching_skills": matched, "missing_skills": missing, "relevant_projects": rel,
+            "eligibility": elig, "matching_skills": matched, "missing_skills": missing, "related_skills": related,
+            "preferred_matching": pref_have, "preferred_missing": pref_missing, "level": job.get("level"), "relevant_projects": rel,
             "inferred_concepts": concepts, "explanation": " ".join(why), "concerns": concerns, "recommendation": rec}

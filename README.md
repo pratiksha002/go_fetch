@@ -15,6 +15,28 @@ On startup the app registers the sources in `backend/sources_seed.json`, fetches
 
 Register, upload your resume on **Profile**, then browse **Discover**. The first fetch takes a few minutes; refresh to see listings.
 
+## Receiving emails (daily list of new listings)
+The app emails you one digest a day: the **new** listings since your last email that match your profile, best first (home country first), up to the number you choose. Nothing is sent if there is nothing new.
+With no email service configured it only writes digests to the server log, so set one up:
+
+**Gmail (simplest for personal use)**
+1. Turn on 2-Step Verification for your Google account, then create an **App Password** (Google Account, Security, 2-Step Verification, App passwords; the menu names change). Copy the 16 characters. Your normal password will not work.
+2. Add to `backend\.env`, then restart:
+```
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=you@gmail.com
+SMTP_PASSWORD=the-16-character-app-password
+```
+3. In the app open **Settings, Email**. It should say "Digests are sent to ...". Press **Send a test email**; check your spam folder if it doesn't arrive.
+4. Choose the hour (in your own time zone), how many listings per email, and the minimum match.
+
+Any other SMTP provider works the same way (port 587 for STARTTLS, 465 for SSL). Resend also works (`RESEND_API_KEY`, and `EMAIL_FROM` on a domain verified in Resend).
+Good to know: the digest is sent by the running app, once per day, at or after your chosen hour; if the app was off at that hour it sends when it next starts that day. Failed sends are retried up to 3 times 30 minutes apart. **Send a sample digest now** emails the best listings from the last week without using up tomorrow's. `/api/health` shows `email_delivery`.
+
+## Matching quality
+Listings are read for ~200 skills, split into required and nice-to-have (using headings like "Requirements" and "Nice to have"), plus experience, graduation years, degree level, seniority and employment type. Related skills earn partial credit (PostgreSQL when you know SQL), nice-to-haves count less than requirements, and degree rules compare levels (a B.Sc is not rejected for "Bachelor's degree"). Stored listings are re-read automatically after an upgrade; Admin, Listing data quality shows coverage and lists terms that look like skills the app does not know yet.
+
 ## Home-country priority and themes
 Listings in your home country (default **India**; change or clear it in Settings → Home country, or set `PRIORITY_COUNTRY` in `.env`) are listed first under "Best match". Nothing is hidden, and the match percentage on each card is not inflated; it only changes the order (`PRIORITY_BONUS`, default 12 points). The digest and recommendations use the same order, and the other sort options ignore it.
 Light and dark themes: the **Dark/Light** button sits in the top bar (and on the login page). The first visit follows your system setting, and your choice is remembered.

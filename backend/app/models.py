@@ -105,6 +105,10 @@ class Opportunity(Base):
     grad_years: Mapped[list | None] = mapped_column(JSON, nullable=True)
     min_experience: Mapped[float | None] = mapped_column(nullable=True)
     degree_required: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    preferred_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    level: Mapped[str | None] = mapped_column(String(12), nullable=True)               # intern | entry | mid | senior | lead
+    employment_type: Mapped[str | None] = mapped_column(String(20), nullable=True)     # full_time | part_time | contract | internship
+    analysis_version: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     duration: Mapped[str | None] = mapped_column(String(60), nullable=True)
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -176,6 +180,21 @@ class EmailLog(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     __table_args__ = (UniqueConstraint("user_id", "opportunity_id", "kind"),)
+
+
+class DigestRun(Base):
+    """One scheduled digest per user per local day. The unique key is also the lock that stops two processes sending twice."""
+    __tablename__ = "digest_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    local_date: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(10), default="sending")      # sending | sent | skipped | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    items: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)      # set explicitly by the scheduler
+    __table_args__ = (UniqueConstraint("user_id", "local_date"),)
 
 
 class SyncRun(Base):

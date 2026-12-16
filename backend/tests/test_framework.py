@@ -123,3 +123,45 @@ def test_provenance_records_provider(client):
         from app.models import OpportunitySource
         link = db.query(OpportunitySource).one()
         assert link.provider == "stub" and link.first_seen and link.confidence == 1.0
+
+
+# ---- regressions from a real run: duplicate ids in one fetch, and a crash that must not stop the cycle ----
+def test_a_job_repeated_within_one_fetch_does_not_crash_the_sync(client):
+    from app.models import OpportunitySource
+    from app.services.sync import sync_source
+
+    class Dup:
+        async def fetch_jobs(self, query=None):
+            r = RawJob(external_id="777", title="Data Intern", company="Acme", url="https://x/777")
+            return [r, RawJob(external_id="777", title="Data Intern", company="Acme", url="https://x/777"),
+                    RawJob(external_id="888", title="Data Intern", company="Acme", url="https://x/888")]   # same job under another id: fuzzy match
+    with SessionLocal() as db:
+        s = JobSource(company="Acme", ats="theirstack", ats_id="q", provider="theirstack", source_type="query")
+        db.add(s); db.commit()
+        r = sync_source(db, s, Dup())
+        assert r["ok"] is True and r["created"] == 1
+        assert db.query(OpportunitySource).filter_by(external_id="777").count() == 1
+        assert sync_source(db, s, Dup())["ok"] is True                       # and again on the next run
+
+
+def test_a_database_error_in_one_source_does_not_stop_the_rest_of_the_cycle(client, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+    import app.services.scheduler as sched
+    REGISTRY["stub"] = Stub
+    real = sched.sync_source
+
+    def explode(db, source, *a, **k):
+        if source.company == "bad":
+            db.add(Opportunity(canonical_key="dup", company="x", title="t", type="Job", skills=[]))
+            db.add(Opportunity(canonical_key="dup", company="x", title="t", type="Job", skills=[]))
+            db.flush()                                                        # IntegrityError, leaves the session needing a rollback
+        return real(db, source, *a, **k)
+    monkeypatch.setattr(sched, "sync_source", explode)
+    with SessionLocal() as db:
+        bad, good = _add(db, "bad", frequency_hours=1), _add(db, "good", frequency_hours=1)
+        results = run_due(db)
+        assert {r["source"]: r["ok"] for r in results} == {"bad": False, "good": True}
+        db.refresh(bad); db.refresh(good)
+        assert bad.health == "failing" and "IntegrityError" in bad.last_error and bad.locked_until is None and bad.consecutive_failures == 1
+        assert good.health == "ok" and good.locked_until is None
+        assert {r.source_id: r.status for r in db.query(SyncRun)} == {bad.id: "failed", good.id: "ok"}

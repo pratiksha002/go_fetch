@@ -59,6 +59,7 @@ def _config_summary() -> dict:
         "admin_emails_configured": bool(settings.admin_emails.strip()),
         "providers_active": {p: _provider_ready(p) for p in ("theirstack", "adzuna", "jooble")},
         "embeddings": embeddings.status(),
+        "email_delivery": __import__("app.services.email", fromlist=["x"]).email_provider(),
         "auto_sync": settings.auto_sync,
     }
 

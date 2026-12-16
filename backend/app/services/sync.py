@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, or_, select
@@ -12,6 +13,10 @@ from .normalize import canonical_url, norm_company, normalize, titles_similar
 
 log = logging.getLogger("gofetch.sync")
 FUZZY_CONFIDENCE = 0.85
+
+
+def _flat(s: str | None) -> str:
+    return re.sub(r"\s+", " ", s or "").strip()
 QUERY_MAX_AGE_DAYS = 45          # aggregator-only listings are closed after this age, since their result sets are partial
 
 
@@ -78,9 +83,12 @@ def sync_source(db: Session, source: JobSource, adapter=None) -> dict:
     seen: set[int] = set()
     changed: set[int] = set()
     groups: dict[str, list] = {}
+    links = {(l.opportunity_id, l.external_id): l for l in db.scalars(select(OpportunitySource).where(OpportunitySource.source_id == source.id))}
+    seen_ext: set[str] = set()
     for raw in raws:
-        if not raw.title or not raw.url:
+        if not raw.title or not raw.url or raw.external_id in seen_ext:      # providers can repeat a job within one fetch (paging shifts)
             continue
+        seen_ext.add(raw.external_id)
         data = normalize(raw, provider)
         same = _group(db, groups, data["company"])
         o, confidence = _find_existing(data, same)
@@ -94,20 +102,22 @@ def sync_source(db: Session, source: JobSource, adapter=None) -> dict:
         else:
             # a board's own record is the authority; aggregators never overwrite it with their (shorter) text
             if is_board or not o.description:
-                if (o.description, o.title) != (data["description"], data["title"].strip()):
+                if (_flat(o.description), o.title) != (_flat(data["description"]), data["title"].strip()):
                     changed.add(o.id)
-                for k in ("title", "description", "skills", "mode", "city", "country", "grad_years", "min_experience", "published_at"):
+                for k in ("title", "description", "skills", "mode", "city", "country", "grad_years", "min_experience", "published_at",
+                          "preferred_skills", "degree_required", "level", "employment_type", "analysis_version"):
                     setattr(o, k, data[k])
             o.status = "open"
             updated += 1
         o.last_seen = o.last_verified = now
-        link = db.scalar(select(OpportunitySource).where(OpportunitySource.opportunity_id == o.id, OpportunitySource.source_id == source.id,
-                                                         OpportunitySource.external_id == raw.external_id))
+        link = links.get((o.id, raw.external_id))
         if link:
             link.last_seen = now
         else:
-            db.add(OpportunitySource(opportunity_id=o.id, source_id=source.id, url=raw.url, external_id=raw.external_id, provider=provider,
-                                     origin=raw.extra.get("origin"), first_seen=now, last_seen=now, confidence=confidence))
+            link = OpportunitySource(opportunity_id=o.id, source_id=source.id, url=raw.url, external_id=raw.external_id, provider=provider,
+                                     origin=raw.extra.get("origin"), first_seen=now, last_seen=now, confidence=confidence)
+            db.add(link)
+            links[(o.id, raw.external_id)] = link
         seen.add(o.id)
         if len(seen) % 100 == 0:
             db.commit()          # keep write locks short on big result sets

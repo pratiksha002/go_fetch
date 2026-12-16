@@ -30,8 +30,18 @@ def domain_of(url: str | None) -> str | None:
     return host[4:] if host.startswith("www.") else (host or None)
 
 
+_BLOCK_END = re.compile(r"</(?:p|div|li|h[1-6]|ul|ol|tr|section|article)\s*>|<br\s*/?>", re.I)
+
+
 def plain_text(s: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(s or ""))).strip()
+    """HTML to text, keeping paragraph and bullet breaks (they tell requirements from nice-to-haves)."""
+    t = html.unescape(s or "")                      # some boards (Greenhouse) deliver entity-encoded HTML
+    t = _BLOCK_END.sub("\n", t)
+    t = re.sub(r"<li[^>]*>", "\n- ", t, flags=re.I)
+    t = html.unescape(re.sub(r"<[^>]+>", " ", t))
+    t = re.sub(r"[ \t\r\f\v\u00a0]+", " ", t)
+    t = re.sub(r"\s*\n\s*", "\n", t)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
 
 
 def parse_dt(s) -> datetime | None:

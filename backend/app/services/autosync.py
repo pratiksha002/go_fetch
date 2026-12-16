@@ -44,6 +44,12 @@ def register_seed_sources() -> int:
 
 
 def run_cycle():
+    try:
+        with SessionLocal() as db:
+            from .analysis import reanalyze
+            reanalyze(db)                      # no-op unless the analysis was upgraded since a listing was stored
+    except Exception:
+        log.exception("re-analysis failed")
     with SessionLocal() as db:
         results = sync_due(db)
         embedded = backfill(db)
@@ -67,6 +73,18 @@ def _loop():
         time.sleep(settings.sync_interval_minutes * 60)
 
 
+def _digest_loop():
+    from .email import send_due_digests
+    while True:
+        try:
+            with SessionLocal() as db:
+                for r in send_due_digests(db):
+                    log.info("digest: %s", r)
+        except Exception:
+            log.exception("digest check failed")
+        time.sleep(settings.digest_check_minutes * 60)
+
+
 def start():
     from ..main import _config_summary
     c = _config_summary()
@@ -74,3 +92,4 @@ def start():
              [p for p, on in c["providers_active"].items() if on] or "none", c["admin_emails_configured"])
     log.info("registered %d new sources", register_seed_sources())
     threading.Thread(target=_loop, daemon=True, name="autosync").start()
+    threading.Thread(target=_digest_loop, daemon=True, name="digests").start()     # its own short clock: emails go out near the chosen hour

@@ -1,4 +1,7 @@
 """Rule-based eligibility. Unknown information is never treated as a pass."""
+from datetime import date
+
+from .jobinfo import LEVELS, degree_level
 
 
 def evaluate_eligibility(profile: dict, job: dict) -> dict:
@@ -25,14 +28,18 @@ def evaluate_eligibility(profile: dict, job: dict) -> dict:
             fails.append(f"Asks for {me:g}+ years of experience; you have {p:g}.")
 
     deg = job.get("degree_required")
-    if deg:
-        have = f"{profile.get('degree', '')} {profile.get('specialization', '')}".lower().strip()
-        if not have:
-            unknowns.append("A specific degree is required; add your degree to your profile.")
-        elif any(d.lower() in have for d in deg):
-            passes.append("Degree requirement fits.")
+    if deg and job.get("type") != "Internship":                 # internships are open to students
+        need = min(LEVELS.get(d, 1) for d in deg)               # alternatives such as "Bachelor's or Master's": the lowest suffices
+        have = degree_level(f"{profile.get('degree', '')} {profile.get('specialization', '')}")
+        gy = profile.get("grad_year")
+        if have is None:
+            unknowns.append("A degree is required; add yours to your profile.")
+        elif gy and gy > date.today().year:
+            unknowns.append(f"Asks for a completed degree; you graduate in {gy}.")
+        elif have >= need:
+            passes.append("Degree level fits.")
         else:
-            fails.append(f"Requires {', '.join(deg)}.")
+            fails.append(f"Requires a {[k for k, v in LEVELS.items() if v == need][0]}'s degree or higher.")
 
     if job.get("mode") != "Remote" and job.get("country") and profile.get("country"):
         if profile["country"].lower() != job["country"].lower():

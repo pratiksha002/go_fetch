@@ -193,6 +193,20 @@ def overview(db: Session = Depends(get_db)):
                        "by_origin": [{"name": o, "count": n} for o, n in by_origin]}}
 
 
+@router.get("/quality")
+def quality(db: Session = Depends(get_db)):
+    """How complete the extracted data is, and terms that look like skills we don't know yet."""
+    from ..services.analysis import quality_report, skill_candidates
+    return {**quality_report(db), "suggested_skills": skill_candidates(db)}
+
+
+@router.post("/reanalyze")
+def reanalyze_all(db: Session = Depends(get_db)):
+    """Re-reads every stored listing with the current skill list and rules (no network, vectors kept)."""
+    from ..services.analysis import reanalyze
+    return reanalyze(db, only_outdated=False)
+
+
 @router.get("/runs")
 def runs(source_id: int | None = None, limit: int = 50, db: Session = Depends(get_db)):
     q = select(SyncRun).order_by(SyncRun.id.desc()).limit(min(limit, 200))

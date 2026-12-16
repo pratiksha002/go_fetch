@@ -4,7 +4,7 @@ import pycountry
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
-from matching_engine.taxonomy import extract_skills
+from matching_engine.jobinfo import enrich
 
 COUNTRIES = {"india": "India", "united states": "United States", "usa": "United States", "us": "United States",
              "united kingdom": "United Kingdom", "uk": "United Kingdom", "canada": "Canada", "germany": "Germany",
@@ -71,14 +71,16 @@ def normalize(raw, ats: str) -> dict:
     country = next((c for p in reversed(parts) if (c := to_country(p))), None) or iso_country(raw.extra.get("country") or "")
     city = next((p for p in parts if not to_country(p)), None)
     desc = raw.description or ""
-    years = sorted({int(y) for y in re.findall(r"(?:class of|graduat\w+(?: in| by)?|batch of)\s*(20\d\d)", desc, re.I)})
-    exp = re.findall(r"(\d+)\+?\s*(?:or more\s*)?years", desc, re.I)
+    info = enrich(raw.title, desc, raw.employment_type)
+    if kind == "Job" and info["internship_hint"]:
+        kind = "Internship"
     return {
         "canonical_key": f"{norm_company(raw.company)}:{ats}:{raw.external_id}",
         "company": raw.company, "title": raw.title.strip(), "type": kind, "mode": mode, "city": city, "country": country,
-        "description": desc, "skills": extract_skills(f"{raw.title} {desc}"),
-        "grad_years": years or None, "min_experience": float(min(map(int, exp))) if exp and kind == "Job" else None,
-        "published_at": raw.published_at, "apply_url": raw.url,
+        "description": desc, "skills": info["skills"], "preferred_skills": info["preferred_skills"] or None,
+        "grad_years": info["grad_years"], "min_experience": info["min_experience"] if kind == "Job" else None,
+        "degree_required": info["degree_required"], "level": info["level"], "employment_type": info["employment_type"],
+        "analysis_version": info["analysis_version"], "published_at": raw.published_at, "apply_url": raw.url,
     }
 
 
@@ -86,7 +88,8 @@ def opp_dict(o, with_vec: bool = False) -> dict:
     """Plain dict view of an Opportunity row, used by the matching engine and the API."""
     return {"id": o.id, "title": o.title, "company": o.company, "type": o.type, "mode": o.mode, "city": o.city,
             "country": o.country, "pay_monthly": o.pay_monthly, "currency": o.currency, "description": o.description,
-            "skills": o.skills or [], "grad_years": o.grad_years, "min_experience": o.min_experience,
+            "skills": o.skills or [], "preferred_skills": o.preferred_skills or [], "level": o.level,
+            "employment_type": o.employment_type, "grad_years": o.grad_years, "min_experience": o.min_experience,
             "degree_required": o.degree_required, "duration": o.duration,
             "deadline": o.deadline.isoformat() if o.deadline else None,
             "published_at": o.published_at.isoformat() if o.published_at else None,

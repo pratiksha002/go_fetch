@@ -36,21 +36,24 @@ def claim_due(db: Session, limit: int = 25, now: datetime | None = None, lease: 
 
 
 def run_source(db: Session, source: JobSource) -> dict:
-    run = SyncRun(source_id=source.id)
+    sid, name = source.id, source.company        # read now: after a failed flush the object cannot be read until rollback
+    run = SyncRun(source_id=sid)
     db.add(run)
     db.commit()
+    run_id = run.id
     try:
         result = sync_source(db, source)
-    except Exception as exc:               # a crashing connector must not stop the others
-        log.exception("source %s crashed", source.company)
+    except Exception as exc:                      # a crashing connector must not stop the others
         db.rollback()
+        log.exception("source %s crashed", name)
         result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:500]}
-        source = db.get(JobSource, source.id)
-        source.health, source.last_error = "failing", result["error"]
-        source.consecutive_failures = (source.consecutive_failures or 0) + 1
-        source.next_sync = _now() + timedelta(hours=min(2 ** source.consecutive_failures, 24))
-    finally:
-        source.locked_until = None
+        src = db.get(JobSource, sid)
+        src.health, src.last_error = "failing", result["error"]
+        src.consecutive_failures = (src.consecutive_failures or 0) + 1
+        src.next_sync = _now() + timedelta(hours=min(2 ** src.consecutive_failures, 24))
+        db.commit()
+    db.get(JobSource, sid).locked_until = None    # always release the lease
+    run = db.get(SyncRun, run_id)
     run.finished_at = _now()
     run.status = "ok" if result.get("ok") else "failed"
     run.fetched, run.created = result.get("fetched", 0), result.get("created", 0)

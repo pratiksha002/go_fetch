@@ -20,3 +20,15 @@
 | 5 LinkedIn | Decided | No official job-read API and no scraping; LinkedIn-originated jobs arrive via TheirStack with origin recorded. |
 | 7 Source discovery | Built, unverified live | Board detection from stored URLs and robots-respecting page scans, validation, approval/rejection, per-cycle cap. Tested on mocked responses. |
 | 6, 8-11 | Not started | Apollo, n8n, ingestion webhook, Celery/Redis decision, admin dashboard UI, deployment hardening. |
+
+## Matching quality and email (latest)
+| Item | Status | Notes |
+|---|---|---|
+| Skill vocabulary (~200) with required / nice-to-have split | Done | Token-based, fast; listings are re-read automatically on upgrade. |
+| Experience, graduation years, degree level, seniority, employment type | Done | Heuristics on text; unknown stays unknown. Tested on written examples, not on a labelled dataset. |
+| Related-skill credit, weighted skills, level warnings | Done | |
+| Data-quality report and skill suggestions (Admin) | Done | Suggestions are heuristic. |
+| Daily email of new listings | Done | SMTP and Resend; schedule, retries, no duplicates. Verified end to end against a local SMTP server; not yet against Gmail itself. |
+
+## Fixed after a real run
+- A job repeated inside one fetch (TheirStack paging) caused a UNIQUE-constraint crash, and the crash handler then broke the whole sync cycle. Links are now tracked per run, repeated ids are processed once, and a failed source is rolled back and recorded without affecting the others. Regression tests added.

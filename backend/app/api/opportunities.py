@@ -5,7 +5,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -13,12 +13,13 @@ from matching_engine import rank_opportunities
 
 from ..config import settings
 from ..database import get_db
-from ..models import Application, Opportunity, SavedJob, User, UserFeedback, UserPreference, UserProfile
-from ..security import current_user
-from ..services.email import send_daily_digest
+from ..models import Application, DigestRun, Opportunity, SavedJob, User, UserFeedback, UserPreference, UserProfile
+from ..security import current_user, rate_limit
+from ..services.email import EmailError, email_provider, from_address, send_daily_digest, send_email, valid_timezone
 from ..services.embeddings import get_embedder, nearest_ids
 from ..services.normalize import opp_dict
 from ..services.priority import adjusted, home_country
+from ..services.visibility import visible_query
 
 router = APIRouter(prefix="/api", tags=["opportunities"])
 STATUSES = ["saved", "interested", "applied", "interviewing", "offered", "rejected", "withdrawn"]
@@ -30,19 +31,7 @@ def _ctx(db, user):
     return (pr.data if pr else {}), (pf.data if pf else {})
 
 
-def _base_query(db, user):
-    q = select(Opportunity).where(Opportunity.status == "open")
-    if not settings.show_sample_data:
-        q = q.where(Opportunity.is_sample.is_(False))
-    hidden = [c for c in db.scalars(select(UserFeedback.company).where(
-        UserFeedback.user_id == user.id, UserFeedback.kind == "hide_company")) if c]
-    irrelevant = list(db.scalars(select(UserFeedback.opportunity_id).where(
-        UserFeedback.user_id == user.id, UserFeedback.kind == "irrelevant")))
-    if hidden:
-        q = q.where(Opportunity.company.notin_(hidden))
-    if irrelevant:
-        q = q.where(Opportunity.id.notin_([i for i in irrelevant if i]))
-    return q
+_base_query = visible_query
 
 
 def _decorate(rows, profile, prefs, saved):
@@ -234,12 +223,16 @@ def feedback(body: FeedbackIn, user: User = Depends(current_user), db: Session =
 class NotifIn(BaseModel):
     daily: bool = True
     paused: bool = False
-    hour: int = 8
+    hour: int = Field(8, ge=0, le=23)
     timezone: str = "Asia/Kolkata"
+    max_items: int = Field(15, ge=1, le=50)
+    min_score: int = Field(35, ge=0, le=100)
 
 
 @router.put("/notifications/preferences")
 def notif_prefs(body: NotifIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not valid_timezone(body.timezone):
+        raise HTTPException(422, "Unknown time zone.")
     r = db.scalar(select(UserPreference).where(UserPreference.user_id == user.id))
     if not r:
         r = UserPreference(user_id=user.id, data={})
@@ -249,6 +242,34 @@ def notif_prefs(body: NotifIn, user: User = Depends(current_user), db: Session =
     return {"notifications": r.data["notifications"]}
 
 
+@router.get("/notifications/status")
+def notif_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """How emails are delivered right now, and how the last scheduled digest went."""
+    last = db.scalar(select(DigestRun).where(DigestRun.user_id == user.id).order_by(DigestRun.id.desc()).limit(1))
+    provider = email_provider()
+    return {"provider": provider, "delivers": provider != "log", "to": user.email, "from": from_address(),
+            "last_digest": None if not last else {"date": last.local_date, "status": last.status, "items": last.items, "error": last.error}}
+
+
+@router.post("/notifications/test")
+def notif_test(user: User = Depends(current_user)):
+    """A short real email, to prove delivery works."""
+    rate_limit(f"mailtest:{user.id}", 5)
+    if email_provider() == "log":
+        return {"ok": False, "provider": "log", "error": "No email service is configured, so nothing can be delivered. Set SMTP_HOST, SMTP_USER and SMTP_PASSWORD in .env (see the README), then restart."}
+    try:
+        send_email(user.email, "Go Fetch test email", "<p>This is a test email from Go Fetch. If you can read it, your daily digest will reach you.</p>",
+                   "This is a test email from Go Fetch. If you can read it, your daily digest will reach you.")
+    except EmailError as exc:
+        return {"ok": False, "provider": email_provider(), "error": str(exc)}
+    return {"ok": True, "provider": email_provider(), "to": user.email}
+
+
 @router.post("/notifications/send-digest")
 def digest_now(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return send_daily_digest(db, user)
+    """A sample digest right now: the best listings from the last week."""
+    rate_limit(f"digest:{user.id}", 5)
+    res = send_daily_digest(db, user, manual=True)
+    if res.get("sent") and not res.get("delivered", True):
+        res["note"] = "Email isn't configured, so this digest was only written to the server log."
+    return res

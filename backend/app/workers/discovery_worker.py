@@ -4,27 +4,30 @@ through the same database lease; still, set AUTO_SYNC=false on the API when a wo
 import logging
 import time
 
-from sqlalchemy import select
-
 from ..config import settings
 from ..database import SessionLocal
-from ..models import User
 from ..services.autosync import run_cycle, register_seed_sources
-from ..services.email import send_daily_digest
+from ..services.email import send_due_digests
 
 log = logging.getLogger("gofetch.worker")
 
 
-def run_once():
-    run_cycle()
-    with SessionLocal() as db:
-        for u in db.scalars(select(User).where(User.verified.is_(True))):
-            log.info("digest %s: %s", u.email, send_daily_digest(db, u))
+def digest_loop():
+    while True:
+        try:
+            with SessionLocal() as db:
+                for r in send_due_digests(db):
+                    log.info("digest: %s", r)
+        except Exception:
+            log.exception("digest check failed")
+        time.sleep(settings.digest_check_minutes * 60)
 
 
 if __name__ == "__main__":
+    import threading
     logging.basicConfig(level=logging.INFO)
     log.info("registered %d new sources", register_seed_sources())
+    threading.Thread(target=digest_loop, daemon=True, name="digests").start()      # digests keep their own, shorter, clock
     while True:
-        run_once()
+        run_cycle()
         time.sleep(settings.sync_interval_minutes * 60)

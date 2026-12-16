@@ -17,6 +17,15 @@ class Settings(BaseSettings):
     upload_dir: str = "./uploads"
     max_upload_mb: int = 5
     resend_api_key: str = ""
+    smtp_host: str = ""                           # e.g. smtp.gmail.com (Gmail needs an App Password, not your normal password)
+    smtp_port: int = 587                          # 587 = STARTTLS, 465 = SSL
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = True
+    digest_max_items: int = 15                    # defaults; each user can change them in Settings
+    digest_min_score: int = 35
+    digest_first_lookback_days: int = 7
+    digest_check_minutes: int = 10
     email_from: str = "Go Fetch <digest@example.com>"
     app_url: str = "http://localhost:8000"
     show_sample_data: bool = False        # dev only: include records flagged is_sample

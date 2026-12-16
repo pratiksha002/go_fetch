@@ -20,6 +20,8 @@ function toast(m) { const t = $("#toast"); t.textContent = m; t.style.display = 
 function logout() { localStorage.removeItem("gf_token"); ST.token = null; ST.user = null; location.hash = "#/login"; route(); }
 const money = n => n == null ? "Pay not listed" : n >= 100000 ? `₹${(n / 100000).toFixed(1)}L /mo` : `₹${Math.round(n / 1000)}K /mo`;
 const where = o => (o.mode || "Location not listed") + (o.city ? " • " + o.city : "");
+const LEVEL = { intern: "Intern", entry: "Entry level", senior: "Senior", lead: "Lead" };
+const EMPLOY = { full_time: "Full time", part_time: "Part time", contract: "Contract", internship: "Internship" };
 const ELIG = { eligible: ["ok", "Eligible"], potentially_eligible: ["warn", "Potentially eligible"], requires_verification: ["q", "Requires verification"], not_eligible: ["no", "Not eligible"] };
 const dl = d => d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "Not listed";
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
@@ -80,7 +82,7 @@ function card(o) {
   return `<article class="card k-${o.type}"><div class="cb" data-open="${o.id}" tabindex="0" role="button">
   <div class="row1"><h3>${esc(o.title)}</h3><div class="score">${m.score}%<small>match</small></div></div>
   <div class="co">${esc(o.company)}</div>
-  <div class="badges"><span class="b t">${o.type}</span><span class="b m">${esc(where(o))}</span><span class="b p">${money(o.pay_monthly)}</span><span class="b ${e[0]}">${e[1]}</span></div>
+  <div class="badges"><span class="b t">${o.type}</span><span class="b m">${esc(where(o))}</span><span class="b p">${money(o.pay_monthly)}</span><span class="b ${e[0]}">${e[1]}</span>${LEVEL[o.level] && o.level !== "intern" ? `<span class="b q">${LEVEL[o.level]}</span>` : ""}</div>
   <p class="desc">${esc(o.description || "No description provided by the source.")}</p>
   <div class="tags">${o.skills.slice(0, 5).map(s => `<span class="tag ${m.matching_skills.includes(s) ? "have" : ""}">${esc(s)}</span>`).join("")}</div>
   <div class="meta"><span>Deadline: ${dl(o.deadline)}</span>${o.duration ? `<span>${esc(o.duration)}</span>` : ""}</div></div>
@@ -134,6 +136,9 @@ function openDetail(o) {
   <div class="badges" style="margin-top:12px"><span class="b p">${money(o.pay_monthly)}</span><span class="b ${e[0]}">${e[1]}</span><span class="b p">${m.score}% match</span></div>
   <h4>About this role</h4><p style="white-space:pre-line">${esc((o.description || "No description provided by the source.").slice(0, 1500))}</p>
   <h4>Required skills</h4><div class="tags">${o.skills.map(s => `<span class="tag ${m.matching_skills.includes(s) ? "have" : ""}">${esc(s)}</span>`).join("") || "<p>None listed.</p>"}</div>
+  ${(o.preferred_skills || []).length ? `<h4>Nice to have</h4><div class="tags">${o.preferred_skills.map(s => `<span class="tag ${m.preferred_matching.includes(s) ? "have" : ""}">${esc(s)}</span>`).join("")}</div>` : ""}
+  ${(m.related_skills || []).length ? `<h4>Close matches</h4><p>${m.related_skills.map(esc).join(", ")}</p>` : ""}
+  ${(() => { const f = [LEVEL[o.level], EMPLOY[o.employment_type], o.min_experience ? `${o.min_experience}+ years experience` : (o.min_experience === 0 ? "Freshers welcome" : ""), (o.grad_years || []).length ? `Graduating ${o.grad_years.join(", ")}` : "", (o.degree_required || []).length ? `${o.degree_required[0][0].toUpperCase() + o.degree_required[0].slice(1)}'s degree` : ""].filter(Boolean); return f.length ? `<h4>Requirements we found</h4><p>${f.map(esc).join(" · ")}</p>` : ""; })()}
   <h4>Why it matches</h4><p>${esc(m.explanation)}</p>
   ${m.concerns.length ? `<h4>Things to check</h4><p>${m.concerns.map(esc).join(" ")}</p>` : ""}
   <h4>Score breakdown</h4><div class="bars">${bars}</div>
@@ -219,7 +224,9 @@ async function settingsPage() {
   shell(`<h1>Settings</h1><p>Tell us what to look for and when to email you.</p><div id="sp">Loading...</div>`);
   let pr; try { pr = (await api("/preferences")).preferences; } catch (x) { if ($("#sp")) $("#sp").textContent = x.message; return; }
   if (!$("#sp")) return;
-  const n = { daily: true, paused: false, hour: 8, ...(pr.notifications || {}) };
+  const n = { daily: true, paused: false, hour: 8, max_items: 15, min_score: 35, ...(pr.notifications || {}) };
+  let st = { delivers: false, provider: "log", to: "", last_digest: null }; try { st = await api("/notifications/status"); } catch (_) {}
+  const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
   let countries = []; try { countries = (await api("/opportunities/facets")).countries.slice(0, 8); } catch (_) {}
   $("#sp").innerHTML = `<div class="panel"><h2>What you're looking for</h2>
   <div class="sg"><b>Opportunity types</b>${opts("types", ["Internship", "Hackathon", "Job"], pr.types)}</div>
@@ -230,18 +237,27 @@ async function settingsPage() {
   <div class="two"><label>Minimum stipend per month (₹)<input id="ms" type="number" min="0" step="1000" placeholder="No minimum" value="${esc(pr.min_stipend || "")}"></label>
   <label>Roles you want<input id="roles" placeholder="e.g. Data Analyst, ML Engineer" value="${esc((pr.roles || []).join(", "))}"></label></div></div>
   <div class="panel"><h2>Email</h2>
-  <label class="sw"><span><b>Daily digest</b><small>Your best new matches, once a day.</small></span><input type="checkbox" id="daily" ${n.daily !== false ? "checked" : ""}></label>
+  <div class="mailstat ${st.delivers ? "good" : "warn"}">${st.delivers ? `Digests are sent to <b>${esc(st.to)}</b> through ${st.provider === "smtp" ? "your mail account (SMTP)" : "Resend"}.` : `Email delivery isn't set up yet, so digests are only written to the server log and nothing reaches your inbox. Follow “Receiving emails” in the README, then restart.`}
+    ${st.last_digest ? `<br><small>Last scheduled digest: ${esc(st.last_digest.date)} · ${esc(st.last_digest.status)}${st.last_digest.items ? `, ${st.last_digest.items} listings` : ""}${st.last_digest.error ? ` · ${esc(st.last_digest.error)}` : ""}</small>` : ""}</div>
+  <label class="sw"><span><b>Daily digest</b><small>The new listings that match you since your last email, best first.</small></span><input type="checkbox" id="daily" ${n.daily !== false ? "checked" : ""}></label>
   <label class="sw"><span><b>Pause all emails</b><small>Turn off every email until you switch this back.</small></span><input type="checkbox" id="paused" ${n.paused ? "checked" : ""}></label>
-  <div class="two"><label>Send at<select id="hour">${[...Array(24).keys()].map(h => `<option value="${h}" ${h == n.hour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select></label>
-  <div style="align-self:end"><button class="btn" id="dig" style="padding:10px 16px">Send a digest now</button></div></div></div>
+  <div class="two"><label>Send at<select id="hour">${[...Array(24).keys()].map(h => `<option value="${h}" ${h == n.hour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select><small style="color:var(--muted);font-weight:400">In your time zone: ${esc(TZ)}</small></label>
+  <label>Most listings per email<input id="maxitems" type="number" min="1" max="50" value="${esc(n.max_items || 15)}"></label>
+  <label>Only matches of at least<select id="minscore">${[[0, "Any match"], [30, "30%"], [40, "40%"], [50, "50%"], [60, "60%"], [70, "70%"]].map(([v, t]) => `<option value="${v}" ${+n.min_score === v ? "selected" : ""}>${t}</option>`).join("")}</select><small style="color:var(--muted);font-weight:400">Needs a profile with skills to judge matches.</small></label></div>
+  <div class="acts"><button class="btn" id="testmail">Send a test email</button><button class="btn" id="dig">Send a sample digest now</button></div>
+  <div id="mailmsg" role="status" style="margin-top:10px;font-weight:600"></div></div>
   <div class="panel danger"><h2>Delete account</h2><p style="color:var(--muted);margin:0 0 12px">Permanently removes your account, resume and saved data.</p><button class="btn" id="del" style="color:var(--red);border-color:var(--red)">Delete my account</button></div>
   <div class="savebar"><span id="dirty" style="margin-right:auto;color:var(--muted)">Changes are saved when you press Save.</span><button class="btn pri" id="sv" style="padding:10px 24px">Save settings</button></div>`;
   $("#sp").oninput = $("#sp").onchange = () => { $("#dirty").textContent = "You have unsaved changes."; };
   $("#sv").onclick = async () => { const pk = k => [...document.querySelectorAll(`[data-pk=${k}]:checked`)].map(c => c.value);
     try { await api("/preferences", { method: "PUT", body: { data: { types: pk("types"), modes: pk("modes"), countries: pk("countries"), home_country: $("#home").value, min_stipend: +$("#ms").value || 0, roles: $("#roles").value.split(",").map(s => s.trim()).filter(Boolean) } } });
-      await api("/notifications/preferences", { method: "PUT", body: { daily: $("#daily").checked, paused: $("#paused").checked, hour: +$("#hour").value } });
+      await api("/notifications/preferences", { method: "PUT", body: { daily: $("#daily").checked, paused: $("#paused").checked, hour: +$("#hour").value, timezone: TZ, max_items: Math.max(1, Math.min(50, +$("#maxitems").value || 15)), min_score: +$("#minscore").value } });
       $("#dirty").textContent = "Saved."; toast("Settings saved"); } catch (x) { toast(x.message); } };
-  $("#dig").onclick = async () => { try { const r = await api("/notifications/send-digest", { method: "POST" }); toast(r.sent ? `Digest sent with ${r.sent} opportunities` : r.skipped || r.error || "Nothing to send"); } catch (x) { toast(x.message); } };
+  const say = (t, ok) => { $("#mailmsg").style.color = ok ? "var(--green-x)" : "var(--red-x)"; $("#mailmsg").textContent = t; };
+  $("#testmail").onclick = async e => { e.target.disabled = true; say("Sending...", true); try { const r = await api("/notifications/test", { method: "POST" }); r.ok ? say(`Test email sent to ${r.to}. Check your inbox, and your spam folder if it isn't there.`, true) : say(r.error, false); } catch (x) { say(x.message, false); } e.target.disabled = false; };
+  $("#dig").onclick = async e => { e.target.disabled = true; say("Sending...", true); try { const r = await api("/notifications/send-digest", { method: "POST" });
+    if (r.error) say(r.error, false); else if (!r.sent) say(r.skipped === "no new matches" ? "No matching listings from the last 7 days to send. Check your profile skills and minimum match." : (r.skipped || "Nothing to send."), false);
+    else say(r.note || `Sample digest sent to ${r.to} with ${r.sent} listings.`, !r.note); } catch (x) { say(x.message, false); } e.target.disabled = false; };
   $("#del").onclick = async () => { if (confirm("This permanently deletes your account, resume and saved data. Continue?")) { await api("/me", { method: "DELETE" }); logout(); } };
 }
 
@@ -257,7 +273,7 @@ const HEALTH = { ok: ["ok", "Healthy"], failing: ["no", "Failing"], new: ["q", "
 async function adminPage() {
   shell(`<h1>Admin</h1><p>Where jobs come from, whether each source is working, and what the paid ones have used.</p><div id="ad">Loading...</div>`, "", "wide");
   let d, runs;
-  try { [d, runs] = await Promise.all([api("/admin/overview"), api("/admin/runs?limit=12")]); }
+  let qual; try { [d, runs, qual] = await Promise.all([api("/admin/overview"), api("/admin/runs?limit=12"), api("/admin/quality")]); }
   catch (x) { if ($("#ad")) $("#ad").innerHTML = `<div class="panel"><b>${esc(x.message)}</b><p style="color:var(--muted)">Admin screens need your email in <code>ADMIN_EMAILS</code> in the <code>.env</code> file, then a restart.</p></div>`; return; }
   if (!$("#ad")) return;
   const name = Object.fromEntries(d.sources.map(s => [s.id, s.company])), cfg = Object.fromEntries(d.sources.map(s => [s.id, s.config || {}]));
@@ -281,6 +297,12 @@ async function adminPage() {
     <div class="acts"><button class="btn pri" data-a="syncdue">Sync everything due</button><button class="btn" data-a="discover">Look for new company boards</button></div></div>
   <div class="two"><div class="panel"><h2>Usage this month</h2><p style="color:var(--muted);margin:-4px 0 8px;font-size:13px">Requests and jobs fetched per provider. Only providers with a credit cap are metered.</p>${usage}</div>
   <div class="panel"><h2>Where ${d.counts.open_listings} open listings come from</h2><p style="color:var(--muted);margin:-4px 0 8px;font-size:13px">Matching model has processed ${d.counts.embedded} of ${d.counts.open_listings} listings${d.counts.embedded < d.counts.open_listings ? "; the rest use simpler keyword matching until it catches up" : ""}.</p>${list(d.counts.by_provider, "No listings yet.")}<h4 style="margin:14px 0 6px">Original site (when a provider says)</h4>${list(d.counts.by_origin, "No origin data yet. It appears once an aggregator such as TheirStack returns listings.")}</div></div>
+  <div class="panel"><h2>Listing data quality</h2><p style="color:var(--muted);margin:-4px 0 10px;font-size:13px">How much the app could read from ${qual.total} open listings. Higher means better matching and eligibility checks.</p>
+    <div class="two"><div>${[["with_skills", "Has required skills"], ["with_3plus_skills", "Has 3 or more skills"], ["with_nice_to_have", "Separates nice-to-have skills"], ["with_experience", "Experience requirement found"], ["with_grad_years", "Graduation years found"], ["with_degree", "Degree requirement found"], ["with_level", "Seniority level found"]].map(([k, t]) => `<div class="qrow"><span>${t}</span><div class="bar1"><i style="width:${qual.percent[k]}%"></i></div><b>${qual.percent[k]}%</b></div>`).join("")}</div>
+    <div><b>By level</b><div class="chips" style="margin:6px 0 12px">${Object.entries(qual.by_level).map(([k, v]) => `<span class="chip">${esc(k)}: ${v}</span>`).join("")}</div>
+    <b>Short or missing description</b> <span class="b q">${qual.short_or_missing_description}</span>
+    <h4 style="margin:14px 0 6px">Skills the app doesn't know yet</h4>${qual.suggested_skills.length ? `<div class="chips">${qual.suggested_skills.map(x => `<span class="chip">${esc(x.term)} ×${x.count}</span>`).join("")}</div><p style="color:var(--muted);font-size:12.5px;margin:6px 0 0">Frequent terms that follow “experience with”. Tell me which to add.</p>` : '<p style="color:var(--muted);margin:0">None found yet.</p>'}</div></div>
+    <div class="acts"><button class="btn" data-a="reanalyze">Re-read all listings</button></div></div>
   <div class="panel"><h2>Recent syncs</h2>${runs.items.length ? runs.items.map(r => `<div class="usage"><span><b>${esc(name[r.source_id] || "Source " + r.source_id)}</b> · ${ago(r.started_at)}</span><span><span class="b ${r.status === "ok" ? "ok" : "no"}">${r.status}</span> ${r.fetched} fetched, ${r.created} new${r.error ? ` · <small title="${esc(r.error)}">${esc(r.error.slice(0, 60))}</small>` : ""}</span></div>`).join("") : '<p style="color:var(--muted);margin:0">Nothing has run yet.</p>'}</div>`;
   $("#ad").onchange = async e => {
     const t = e.target;
@@ -297,6 +319,7 @@ async function adminPage() {
       else if (act === "approve" || act === "reject") { await api(`/admin/sources/${id}/${act}`, { method: "POST" }); toast(act === "approve" ? "Approved. It will sync soon." : "Rejected"); }
       else if (act === "toggle") { await api(`/admin/sources/${id}`, { method: "PATCH", body: { enabled: en !== "true" } }); toast(en === "true" ? "Disabled" : "Enabled"); }
       else if (act === "syncdue") { const r = await api("/admin/sync-due", { method: "POST" }); toast(`Synced ${r.results.length} sources`); }
+      else if (act === "reanalyze") { const r = await api("/admin/reanalyze", { method: "POST" }); toast(`Re-read ${r.analysed} listings; ${r.changed} changed`); }
       else if (act === "discover") { const r = await api("/admin/discovery/run", { method: "POST" }); toast(`Found ${r.candidates} candidate boards; added ${r.registered.length + r.pending.length}`); }
     } catch (x) { toast(x.message); }
     adminPage();
